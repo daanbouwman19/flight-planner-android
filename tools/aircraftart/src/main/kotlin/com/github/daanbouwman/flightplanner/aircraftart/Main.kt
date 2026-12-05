@@ -117,7 +117,9 @@ private fun build(opts: Options) {
                 error.stackTrace.take(4).forEach { println("         at $it") }
             }
             .getOrNull() ?: continue
-        val previous = File(cacheDir, "${source.id}.json").takeIf { it.isFile }?.let(CachedShape::read)
+        val previous = File(cacheDir, "${source.id}.json")
+            .takeIf { it.isFile }
+            ?.let { runCatching { CachedShape.read(it) }.getOrNull() }
         val fresh = CachedShape.of(built)
         val change = when {
             previous == null -> "new"

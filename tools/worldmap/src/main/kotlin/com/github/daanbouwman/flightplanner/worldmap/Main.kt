@@ -162,7 +162,7 @@ internal fun lakeHoles(land: WorldOutline, lakes: List<PolygonRings>): List<Ring
     for (lake in lakes) {
         val extKey = canonicalRingKey(lake.exterior)
         if (!seen.add(extKey)) continue
-        val point = interiorPoint(lake.exterior) ?: continue
+        val point = interiorPoint(lake.exterior, exclude = lake.holes) ?: continue
         if (!containsPoint(land, point.first, point.second)) continue
         out += lake.exterior
         for (island in lake.holes) {
@@ -215,21 +215,26 @@ private fun compareVertexList(a: List<Pair<Long, Long>>, b: List<Pair<Long, Long
 }
 
 /**
- * A point strictly inside [ring].
+ * A point strictly inside [ring] and strictly outside every ring in [exclude].
  *
  * Tries the vertex centroid first (fast path for convex/simple lakes), then
  * scans horizontal mid-band lines between consecutive sorted vertex latitudes
- * and picks the midpoint of the widest interior horizontal chord. Because no
- * vertex lies on a mid-band latitude, every non-degenerate polygon yields a
- * clean interior span — including deeply concave reservoirs like Bratsk.
+ * (across [ring] and [exclude]) and picks the midpoint of the widest interior
+ * horizontal chord. Because no vertex lies on a mid-band latitude, every
+ * non-degenerate polygon yields a clean interior span — including deeply
+ * concave reservoirs like Bratsk and lakes containing centred islands.
  */
-internal fun interiorPoint(ring: Ring): Pair<Double, Double>? {
+internal fun interiorPoint(ring: Ring, exclude: List<Ring> = emptyList()): Pair<Double, Double>? {
     if (ring.size < 3) return null
+    fun insideWater(lon: Double, lat: Double): Boolean =
+        ringContains(ring, lon, lat) && exclude.none { ringContains(it, lon, lat) }
+
     val cx = ring.lon.average()
     val cy = ring.lat.average()
-    if (ringContains(ring, cx, cy)) return cx to cy
+    if (insideWater(cx, cy)) return cx to cy
 
-    val uniqueLats = ring.lat.distinct().sorted()
+    val allRings = if (exclude.isEmpty()) listOf(ring) else listOf(ring) + exclude
+    val uniqueLats = allRings.flatMap { it.lat.asList() }.distinct().sorted()
     if (uniqueLats.size < 2) return null
 
     var bestSpan = 0.0
@@ -238,14 +243,16 @@ internal fun interiorPoint(ring: Ring): Pair<Double, Double>? {
     for (band in 0 until uniqueLats.size - 1) {
         val y = (uniqueLats[band] + uniqueLats[band + 1]) / 2.0
         crossings.clear()
-        var j = ring.size - 1
-        for (i in 0 until ring.size) {
-            val yi = ring.lat[i]
-            val yj = ring.lat[j]
-            if ((yi > y) != (yj > y)) {
-                crossings += ring.lon[i] + (y - yi) / (yj - yi) * (ring.lon[j] - ring.lon[i])
+        for (r in allRings) {
+            var j = r.size - 1
+            for (i in 0 until r.size) {
+                val yi = r.lat[i]
+                val yj = r.lat[j]
+                if ((yi > y) != (yj > y)) {
+                    crossings += r.lon[i] + (y - yi) / (yj - yi) * (r.lon[j] - r.lon[i])
+                }
+                j = i
             }
-            j = i
         }
         crossings.sort()
         var k = 0
@@ -253,7 +260,7 @@ internal fun interiorPoint(ring: Ring): Pair<Double, Double>? {
             val span = crossings[k + 1] - crossings[k]
             if (span > bestSpan) {
                 val midX = (crossings[k] + crossings[k + 1]) / 2.0
-                if (ringContains(ring, midX, y)) {
+                if (insideWater(midX, y)) {
                     bestSpan = span
                     bestPoint = midX to y
                 }

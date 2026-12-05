@@ -97,15 +97,40 @@ class Gltf private constructor(
             val fraction = poses[name] ?: continue
             found += name
             val samplers = animation["samplers"]!!.jsonArray
-            for (channelElement in animation["channels"]!!.jsonArray) {
+            val channels = animation["channels"]!!.jsonArray
+            // Sample every channel of an animation at one shared timestamp derived
+            // from the animation's overall time span, clamping per-sampler outside
+            // its own range.
+            var minTime = Double.POSITIVE_INFINITY
+            var maxTime = Double.NEGATIVE_INFINITY
+            val samplerTimes = HashMap<Int, FloatArray>()
+            for (channelElement in channels) {
+                val channel = channelElement.jsonObject
+                val target = channel["target"]!!.jsonObject
+                if (target["node"] == null) continue
+                if (target["path"]!!.jsonPrimitive.content == "weights") continue
+                val samplerIndex = channel["sampler"]!!.jsonPrimitive.int
+                val times = samplerTimes.getOrPut(samplerIndex) {
+                    readFloats(samplers[samplerIndex].jsonObject["input"]!!.jsonPrimitive.int, 1)
+                }
+                if (times.isNotEmpty()) {
+                    minTime = minOf(minTime, times.first().toDouble())
+                    maxTime = maxOf(maxTime, times.last().toDouble())
+                }
+            }
+            if (!minTime.isFinite() || !maxTime.isFinite()) continue
+            val sampleTime = minTime + fraction * (maxTime - minTime)
+            for (channelElement in channels) {
                 val channel = channelElement.jsonObject
                 val target = channel["target"]!!.jsonObject
                 val node = target["node"]?.jsonPrimitive?.int ?: continue
                 val path = target["path"]!!.jsonPrimitive.content
                 if (path == "weights") continue
-                val sampler = samplers[channel["sampler"]!!.jsonPrimitive.int].jsonObject
+                val samplerIndex = channel["sampler"]!!.jsonPrimitive.int
+                val sampler = samplers[samplerIndex].jsonObject
+                val times = samplerTimes.getValue(samplerIndex)
                 val components = if (path == "rotation") 4 else 3
-                val value = sample(sampler, fraction, components)
+                val value = sample(sampler, times, sampleTime, components)
                 out.getOrPut(node) { HashMap() }[path] = value
             }
         }
@@ -114,30 +139,48 @@ class Gltf private constructor(
         out
     }
 
-    /** One sampler's value at [fraction] of its time range: linear between keys, quaternions renormalised. */
-    private fun sample(sampler: JsonObject, fraction: Double, components: Int): DoubleArray {
-        val times = readFloats(sampler["input"]!!.jsonPrimitive.int, 1)
+    /** One sampler's value at [time]: STEP, LINEAR or CUBICSPLINE, holding endpoint values outside range. */
+    private fun sample(sampler: JsonObject, times: FloatArray, time: Double, components: Int): DoubleArray {
         val raw = readFloats(sampler["output"]!!.jsonPrimitive.int, components)
         val interpolation = sampler["interpolation"]?.jsonPrimitive?.content ?: "LINEAR"
-        // A cubic spline stores in-tangent, value, out-tangent per key; keep the values.
         val stride = if (interpolation == "CUBICSPLINE") 3 else 1
         val valueOffset = if (stride == 3) 1 else 0
-        fun value(key: Int) = DoubleArray(components) { raw[(key * stride + valueOffset) * components + it].toDouble() }
-        val t = times.first() + fraction * (times.last() - times.first())
-        if (times.size == 1) return value(0)
+        fun element(key: Int, slot: Int) = DoubleArray(components) { raw[(key * stride + slot) * components + it].toDouble() }
+        fun value(key: Int) = element(key, valueOffset)
+
+        if (times.size == 1 || time <= times.first()) return value(0)
+        if (time >= times.last()) return value(times.size - 1)
         if (interpolation == "STEP") {
             var stepKey = 0
-            while (stepKey < times.size - 1 && times[stepKey + 1] <= t) stepKey++
+            while (stepKey < times.size - 1 && times[stepKey + 1] <= time) stepKey++
             return value(stepKey)
         }
         var k = 0
-        while (k < times.size - 2 && times[k + 1] < t) k++
+        while (k < times.size - 2 && times[k + 1] < time) k++
         val span = (times[k + 1] - times[k]).toDouble()
-        val u = if (span <= 0.0) 0.0 else ((t - times[k]) / span).coerceIn(0.0, 1.0)
-        val a = value(k)
-        val b = value(k + 1)
-        if (components == 4 && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0) for (i in b.indices) b[i] = -b[i]
-        val out = DoubleArray(components) { a[it] + (b[it] - a[it]) * u }
+        val u = if (span <= 0.0) 0.0 else ((time - times[k]) / span).coerceIn(0.0, 1.0)
+        val out = if (interpolation == "CUBICSPLINE") {
+            val v0 = value(k)
+            val b0 = element(k, 2)
+            val a1 = element(k + 1, 0)
+            val v1 = value(k + 1)
+            val u2 = u * u
+            val u3 = u2 * u
+            val h00 = 2.0 * u3 - 3.0 * u2 + 1.0
+            val h10 = u3 - 2.0 * u2 + u
+            val h01 = -2.0 * u3 + 3.0 * u2
+            val h11 = u3 - u2
+            DoubleArray(components) { i ->
+                h00 * v0[i] + h10 * span * b0[i] + h01 * v1[i] + h11 * span * a1[i]
+            }
+        } else {
+            val a = value(k)
+            val b = value(k + 1)
+            if (components == 4 && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0) {
+                for (i in b.indices) b[i] = -b[i]
+            }
+            DoubleArray(components) { a[it] + (b[it] - a[it]) * u }
+        }
         if (components == 4) {
             val n = kotlin.math.sqrt(out.sumOf { it * it })
             if (n > 0) for (i in out.indices) out[i] /= n
@@ -153,6 +196,8 @@ class Gltf private constructor(
      * KDoc for why neither can be the rule for every model.
      */
     fun instances(restSkin: Regex? = null): List<MeshInstance> {
+        // Validate any requested pose names up front even if all meshes use bind pose.
+        if (poses.isNotEmpty()) posed
         val out = ArrayList<MeshInstance>()
         for (root in roots()) visit(root, "", restSkin, out)
         return out

@@ -43,24 +43,34 @@ fun main(args: Array<String>) {
         if (!condition) failures += message
     }
 
-    // Every snapshot the outline is built from — the land and the lakes cut out
-    // of it — against the hash `source.json` declares for it.
-    val sourceJson = File(opts.input.parentFile, "source.json")
+    // Every selected source snapshot — land and lakes — must match the hash
+    // declared for it in `source.json`.
+    val sourceJson = File(opts.input.parentFile ?: File("."), "source.json")
+    check(sourceJson.isFile, "Source manifest missing: $sourceJson")
     if (sourceJson.isFile) {
+        val declaredByName = LinkedHashMap<String, String>()
         val files = Json.parseToJsonElement(sourceJson.readText()).jsonObject["files"]?.jsonArray.orEmpty()
         check(files.isNotEmpty(), "source.json names no snapshot files")
         for (entry in files) {
             val name = entry.jsonObject["name"]?.jsonPrimitive?.content ?: continue
-            val declared = entry.jsonObject["sha256"]?.jsonPrimitive?.content
-            val snapshot = File(opts.input.parentFile, name)
+            val declared = entry.jsonObject["sha256"]?.jsonPrimitive?.content ?: continue
+            declaredByName[name] = declared
+        }
+        val selected = listOfNotNull(opts.input, opts.lakes)
+        for (snapshot in selected) {
             if (!snapshot.isFile) {
                 failures += "Source snapshot missing: $snapshot"
+                continue
+            }
+            val declared = declaredByName[snapshot.name]
+            if (declared == null) {
+                failures += "Source snapshot ${snapshot.name} has no declared sha256 in $sourceJson"
                 continue
             }
             val actual = sha256(snapshot)
             check(
                 declared == actual,
-                "Source snapshot $name does not match source.json.\n" +
+                "Source snapshot ${snapshot.name} does not match source.json.\n" +
                     "  declared: $declared\n" +
                     "  actual  : $actual\n" +
                     "  Either the snapshot was refreshed without updating source.json,\n" +

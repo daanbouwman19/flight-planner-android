@@ -11,6 +11,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -27,7 +30,14 @@ class CachedShape(val id: String, val spanCm: Int, val lengthCm: Int, val points
         val json = buildJsonObject {
             put("id", id); put("spanCm", spanCm); put("lengthCm", lengthCm); put("points", points); put("path", path)
         }
-        File(dir, "$id.json").writeText(json.toString())
+        val target = File(dir, "$id.json").toPath()
+        val temp = File(dir, "$id.json.tmp").toPath()
+        temp.toFile().writeText(json.toString())
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     companion object {

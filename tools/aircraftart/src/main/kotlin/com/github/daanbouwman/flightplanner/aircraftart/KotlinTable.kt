@@ -28,8 +28,18 @@ object KotlinTable {
         val shapeOfRow = HashMap<RowKey, String>()
         for (source in built) for (row in source.rows) shapeOfRow[row] = source.id
 
-        val rows = seed.mapNotNull { spec ->
-            shapeOfRow[RowKey(spec.manufacturer, spec.variant)]?.let { "${spec.manufacturer}|${spec.variant}" to it }
+        val rows = LinkedHashMap<String, String>()
+        for (spec in seed) {
+            val id = shapeOfRow[RowKey(spec.manufacturer, spec.variant)] ?: continue
+            val mfr = spec.manufacturer.trim()
+            val variant = spec.variant.trim()
+            require('|' !in mfr && '|' !in variant) {
+                "Seed row '$mfr' / '$variant' contains reserved key separator '|'"
+            }
+            val key = "$mfr|$variant"
+            require(rows.put(key, id) == null) {
+                "Two seed rows collapsed to the same AircraftShapes key '$key'"
+            }
         }
         val icaoDefaults = LinkedHashMap<String, String>()
         for (spec in seed) {
