@@ -472,11 +472,16 @@ class Gltf private constructor(
 
         fun load(file: File, poses: Map<String, Double> = emptyMap()): Gltf {
             val json = Json.parseToJsonElement(file.readText()).jsonObject
+            val modelDir = (file.parentFile ?: File(".")).canonicalFile
             val buffers = json["buffers"]?.jsonArray?.map { element ->
                 val uri = element.jsonObject["uri"]?.jsonPrimitive?.content
                     ?: error("${file.name}: embedded GLB buffers are not supported")
                 require(!uri.startsWith("data:")) { "${file.name}: data-URI buffers are not supported" }
-                val bin = File(file.parentFile, java.net.URLDecoder.decode(uri.replace("+", "%2B"), Charsets.UTF_8))
+                val decoded = java.net.URLDecoder.decode(uri.replace("+", "%2B"), Charsets.UTF_8)
+                val bin = File(modelDir, decoded).canonicalFile
+                require(bin.toPath().startsWith(modelDir.toPath())) {
+                    "${file.name}: buffer URI '$uri' escapes model directory"
+                }
                 require(bin.isFile) { "${file.name}: buffer ${bin.name} is missing (encrypted package?)" }
                 ByteBuffer.wrap(bin.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
             } ?: emptyList()

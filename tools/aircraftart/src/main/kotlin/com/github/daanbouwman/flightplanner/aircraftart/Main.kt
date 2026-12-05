@@ -106,6 +106,7 @@ private fun build(opts: Options) {
     checkManifest(sources, seed)
 
     val cacheDir = File(opts.buildDir, "shapes")
+    val freshlyBuilt = HashMap<String, CachedShape>()
     var failures = 0
     for (source in sources.filter { opts.only == null || opts.only.containsMatchIn(it.id) }) {
         val built = runCatching { Silhouette.build(source, opts.simRoot, opts.drawnDir) }
@@ -128,6 +129,7 @@ private fun build(opts: Options) {
                 format(" - was %.2f x %.2f m, %d pts", previous.spanM, previous.lengthM, previous.points)
         }
         fresh.write(cacheDir)
+        freshlyBuilt[source.id] = fresh
         Preview.png(built.outline, File(opts.buildDir, "preview/${source.id}.png"))
         val verdict = if (built.withinTolerance) "ok  " else "OFF "
         println(
@@ -151,7 +153,14 @@ private fun build(opts: Options) {
             stale.delete()
         }
     }
-    val cached = CachedShape.readAll(cacheDir).filterKeys { it in ids }
+    // For a full rebuild, bind downstream output to this invocation's in-memory
+    // shapes rather than re-reading the shared cache directory. For `--only`
+    // builds, overlay this invocation's shapes on top of unselected cache entries.
+    val cached = if (opts.only == null) {
+        freshlyBuilt
+    } else {
+        CachedShape.readAll(cacheDir).filterKeys { it in ids } + freshlyBuilt
+    }
     val sheet = File(opts.buildDir, "contact-sheet.html")
     ContactSheet.write(sheet, sources, cached, seed)
     println("Contact sheet: ${sheet.absolutePath} (${cached.size} of ${sources.size} outlines)")

@@ -2,6 +2,9 @@ package com.github.daanbouwman.flightplanner.aircraftart
 
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 
 /**
@@ -100,7 +103,14 @@ object KotlinTable {
             appendLine("}")
         }
         file.parentFile?.mkdirs()
-        file.writeText(text)
+        val target = file.toPath()
+        val temp = File(file.parentFile ?: File("."), "${file.name}.tmp").toPath()
+        temp.toFile().writeText(text)
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     private fun literal(value: String): String {
