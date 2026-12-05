@@ -6,29 +6,25 @@
 # marked exception: the `wear os` block, which is annotated where it
 # sits. Two pairings are load-bearing and must be changed together:
 #
-#   kotlin <-> ksp        Room and Hilt both run through KSP, so a Kotlin
-#                         bump that KSP does not yet support strands both.
-#                         The pair below - Kotlin 2.4.10 over KSP 2.3.11 -
-#                         builds and passes every test, which is the only
-#                         evidence that counts; an earlier version of this
-#                         comment pinned Kotlin to 2.3.21 on the assumption
-#                         that KSP had to match the Kotlin minor, and
-#                         Dependabot's 2.4.10 bump showed it did not. Treat a
-#                         Room or Hilt processing error after a Kotlin bump
-#                         as this pairing before anything else.
+#   kotlin <-> hilt/ksp   Room and Hilt both run through KSP, and Hilt's shaded
+#                         kotlin-metadata-jvm caps the Kotlin metadata version
+#                         it can read (Hilt 2.61 supports up to 2.4.x).
+#                         Conventions.kt therefore pins `languageVersion` to
+#                         2.4 so Kotlin 2.5.0 emits 2.4 metadata until a newer
+#                         Hilt release ships kotlin-metadata-jvm 2.5.0.
 #
-#   agp <-> compileSdk    AGP 9.4.0 supports the installed platform
-#                         (android-37); check the AGP release notes for the
+#   agp <-> compileSdk    AGP 9.5.3 supports the installed platform
+#                         (android-37.2); check the AGP release notes for the
 #                         supported compileSdk before bumping either.
 ########################################################################
 
 [versions]
 # --- build ---
-agp = "9.4.0"
-kotlin = "2.4.21"
-ksp = "2.3.12"
+agp = "9.5.3"
+kotlin = "2.5.0"
+ksp = "2.3.15"
 # --- sdk ---
-compileSdk = "37"
+compileSdk = "37.2"
 targetSdk = "36"
 # Android 15. This is a new app for modern devices with a small user base, so the
 # floor is set at the platform the design language actually assumes rather than at
@@ -49,79 +45,64 @@ targetSdk = "36"
 # needs an API newer than this, raise the floor rather than branch under it.
 minSdk = "35"
 # --- androidx / compose ---
-composeBom = "2026.08.00"
-# material3 is pinned ABOVE the BOM on purpose. The BOM resolves 1.4.0, and the
-# whole Material 3 Expressive surface -- MaterialShapes, LoadingIndicator,
-# ButtonGroup, FloatingToolbar, SplitButton, FloatingActionButtonMenu, the wavy
-# progress indicators, MotionScheme and MaterialExpressiveTheme -- is either
-# absent from 1.4.0 or `internal` there, so none of it can be used. Expressive is
-# the design language this app is being built in, so the alpha is the only way to
-# get it. It costs less than it looks: 1.5.0-alpha26 requires compose
-# 1.12.0-beta01 and the BOM already supplies 1.12.0 stable, so nothing else moves.
+composeBom = "2026.12.00"
+# material3 is pinned to 1.5.0 (matching compose-bom 2026.12.00).
 # See docs/API-GROUND-TRUTH.md.
-material3 = "1.5.0-alpha26"
+material3 = "1.5.0"
 m3Adaptive = "1.3.0"
 activityCompose = "1.13.0"
 coreKtx = "1.19.1"
 splashscreen = "1.2.0"
 startup = "1.2.0"
-lifecycle = "2.11.0"
+lifecycle = "2.11.1"
 # The version Compose already pulls in transitively, so declaring it adds no
 # second copy; it is declared because the globe's frame loop names sections
 # through it and a module should say what it calls.
-tracing = "1.2.0"
-navigationCompose = "2.9.8"
-datastore = "1.2.1"
-paging = "3.5.1"
-work = "2.11.2"
+tracing = "2.0.5"
+navigationCompose = "2.10.2"
+datastore = "1.3.0"
+paging = "3.5.3"
+work = "2.12.0"
 # 1.2.0 is the first stable with `providePreview` / `setWidgetPreviews` (the
 # API 35 generated picker preview) and the `glance-appwidget-testing` artifact.
 # Glance renders every widget session inside a WorkManager worker, so this pulls
 # `work-runtime` in transitively -- see the WorkManager note in app's manifest.
 glance = "1.2.0"
 # --- wear os ---
-# The five versions below are the ONLY ones in this file that were not resolved
-# from live Maven metadata: the session that added the watch module had no route
-# to Google Maven, so `dl.google.com` could not be read. They are conservative
-# rather than current — known-released versions rather than guessed-at newer
-# ones — and CI's dependency resolution is what actually checks them. Re-resolve
-# all five against Google Maven the next time this file is touched from a machine
-# that can reach it, and delete this paragraph when they have been.
-#
 # Wear Compose versions its Material 3 artifact separately from its foundation
 # and material artifacts, so the first two numbers are unrelated to each other
 # and to `material3` above, which is the *phone* library and never ships in
 # `:wear`.
-wearComposeMaterial3 = "1.0.0"
-wearCompose = "1.5.0"
+wearComposeMaterial3 = "1.7.2"
+wearCompose = "1.7.2"
 wearToolingPreview = "1.0.0"
 # `RemoteActivityHelper`, which is how a watch asks the phone to open a link.
-wearRemoteInteractions = "1.1.0"
+wearRemoteInteractions = "1.2.0"
 # The Wearable Data Layer, which carries the phone's theme to the watch. The one
 # entry in this block that `:app` also takes, so it is the one whose size lands
 # in the phone APK too.
-playServicesWearable = "19.0.0"
+playServicesWearable = "20.0.1"
 # --- persistence ---
-room = "2.8.4"
-sqlite = "2.7.0"
+room = "2.8.5"
+sqlite = "2.7.1"
 # --- di ---
-hilt = "2.60.1"
+hilt = "2.61"
 hiltNavigationCompose = "1.4.0"
 # --- kotlinx ---
 coroutines = "1.11.0"
-serialization = "1.11.0"
+serialization = "1.13.0"
 # --- network / images ---
-okhttp = "5.5.0"
+okhttp = "5.5.1"
 coil = "3.6.3"
 # --- rendering ---
-filament = "1.77.3"
+filament = "1.81.1"
 # graphics-shapes is the library `MaterialShapes` is built on. That catalogue is
 # absent from material3 1.4.0 (see docs/API-GROUND-TRUTH.md), but the primitives
 # -- RoundedPolygon, Morph -- are public and stable here, so the design system
 # defines the few shapes it actually uses instead of importing forty.
 graphicsShapes = "1.1.0"
 # --- etl (jvm tool, never shipped) ---
-sqliteJdbc = "3.53.4.0"
+sqliteJdbc = "3.54.1.0"
 kotlinCsv = "1.10.0"
 # --- test ---
 junit4 = "4.13.2"
@@ -133,23 +114,14 @@ androidxTestJunit = "1.3.0"
 # Espresso). Same release train as ext-junit 1.3.0 / core 1.7.0.
 androidxTestRunner = "1.7.0"
 espresso = "3.7.0"
-uiautomator = "2.4.0"
-kotest = "6.2.5"
+uiautomator = "2.4.1"
+kotest = "6.2.7"
 turbine = "1.2.1"
-robolectric = "4.17"
-roborazzi = "1.76.0"
+robolectric = "4.18.1"
+roborazzi = "1.81.0"
 # benchmark also versions the `androidx.baselineprofile` Gradle plugin, published
 # from the same release train, so the two move together or not at all.
-#
-# This is an rc rather than the 1.4.1 stable because 1.4.1 does not work here.
-# Applied to `:app` on AGP 9.3.1 its plugin dies at apply time with "Module `:app`
-# is not a supported android module" — it looks up `androidComponents` by type and
-# comes back empty against AGP 9, which is a version gap and not a mistake in this
-# build: the extension is registered, and a probe in the same build script finds
-# it. 1.5.0-rc01 applies cleanly and creates the expected variants. Staying on
-# 1.4.1 for the library while taking the rc for the plugin is not an option,
-# because the two share internal contracts.
-benchmark = "1.5.0-rc01"
+benchmark = "1.5.0"
 profileinstaller = "1.4.1"
 
 [libraries]

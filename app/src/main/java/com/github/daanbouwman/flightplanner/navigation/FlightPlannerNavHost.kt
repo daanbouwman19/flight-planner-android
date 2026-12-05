@@ -353,8 +353,10 @@ private fun LaunchRequestConsumer(
     // Settings, all of which change `current` — would repeat the lookup and
     // re-resolve `hiltViewModel` forever for an answer that cannot change.
     var planEntry by remember { mutableStateOf<NavBackStackEntry?>(null) }
-    if (planEntry == null && current != null) {
-        planEntry = runCatching { navController.getBackStackEntry(Destination.PlanGraph) }.getOrNull()
+    LaunchedEffect(current) {
+        if (planEntry == null && current != null) {
+            planEntry = runCatching { navController.getBackStackEntry(Destination.PlanGraph) }.getOrNull()
+        }
     }
     val planViewModel: PlanViewModel? = planEntry?.let { hiltViewModel(it) }
 
