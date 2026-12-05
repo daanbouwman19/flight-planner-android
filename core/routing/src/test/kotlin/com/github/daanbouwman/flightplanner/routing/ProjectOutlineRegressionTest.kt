@@ -130,8 +130,9 @@ class ProjectOutlineRegressionTest {
             Card("watch@0.01", aspect = 1.0, paddingFraction = 0.284, topInsetFraction = 0.22, margin = 0.01),
         )
 
-        // Captured from MapFrame as of the 1:50m outline, before the allocation-free
-        // rewrite of its clipper. Pin(fillRings, fillPoints, fillBits, coastRings, coastPoints, coastBits).
+        // Captured from MapFrame against the shipped 1:50m outline (regenerated after
+        // lake deduplication, exterior+island grouping, and scanline interior-point fixes).
+        // Pin(fillRings, fillPoints, fillBits, coastRings, coastPoints, coastBits).
         val PINNED: Map<String, Pin> = mapOf(
             "EHAM-EGSH phone" to Pin(23, 545, 1774984679740613159L, 27, 543, 1557346970847464538L),
             "EHAM-EGSH watch@0.08" to Pin(32, 942, -8325685283563848602L, 40, 940, -9036401923309428340L),
@@ -142,21 +143,21 @@ class ProjectOutlineRegressionTest {
             "EDDF-LPPT phone" to Pin(35, 1272, -8258297073342958093L, 42, 1269, 7665571428779761219L),
             "EDDF-LPPT watch@0.08" to Pin(88, 2885, -3353266629287242926L, 95, 2882, -4539866923887918311L),
             "EDDF-LPPT watch@0.01" to Pin(72, 2396, -2331079771309755799L, 81, 2393, 2348541189893581617L),
-            "ENBR-ENTC phone" to Pin(109, 3458, -3246899884184405875L, 121, 3457, 4031731747222265651L),
-            "ENBR-ENTC watch@0.08" to Pin(126, 3989, -7342870226304653948L, 139, 3988, 515364297545927503L),
-            "ENBR-ENTC watch@0.01" to Pin(109, 3414, -2599966295492775384L, 121, 3413, -3808986533527568243L),
+            "ENBR-ENTC phone" to Pin(111, 3723, 7159478291974797273L, 123, 3722, 5619145211868239313L),
+            "ENBR-ENTC watch@0.08" to Pin(128, 4254, -4848887965620344720L, 141, 4253, -5127137583966434685L),
+            "ENBR-ENTC watch@0.01" to Pin(111, 3679, -1012482489609705325L, 123, 3678, -5602762118361520818L),
             "CYFB-CYRB phone" to Pin(101, 5309, -5047311510625123737L, 120, 5305, 7219841680965812742L),
             "CYFB-CYRB watch@0.08" to Pin(128, 7051, -7121571799625390929L, 142, 7050, -4509448912936325982L),
             "CYFB-CYRB watch@0.01" to Pin(112, 6219, -6879765931620868333L, 126, 6218, -6429498989147710650L),
             "EGLL-KJFK phone" to Pin(213, 8495, 5356269532301935901L, 242, 8490, -117751385842797452L),
-            "EGLL-KJFK watch@0.08" to Pin(386, 20268, 4252972586781553581L, 409, 20267, -2172155032861543181L),
+            "EGLL-KJFK watch@0.08" to Pin(388, 20533, -1807896381581364476L, 411, 20532, 1313192663922216880L),
             "EGLL-KJFK watch@0.01" to Pin(285, 15774, -2217230310014252868L, 320, 15773, -5491925029076480263L),
-            "RJAA-KLAX phone" to Pin(238, 8979, -5039787853190514984L, 263, 8977, 4169107819278269164L),
-            "RJAA-KLAX watch@0.08" to Pin(391, 22272, 8365898192714036216L, 419, 22272, 8668551520455088360L),
-            "RJAA-KLAX watch@0.01" to Pin(287, 16005, -206238218949062224L, 310, 16004, -6639576507448839036L),
+            "RJAA-KLAX phone" to Pin(235, 8916, 8873608055616481910L, 260, 8914, 7187155711271479208L),
+            "RJAA-KLAX watch@0.08" to Pin(389, 22349, 5676645166017640009L, 417, 22349, -3756349957850771119L),
+            "RJAA-KLAX watch@0.01" to Pin(284, 15942, 3705683141330383048L, 307, 15941, 2715788975606787496L),
             "PHNL-NZAA phone" to Pin(203, 6740, 9099186122553984739L, 212, 6738, -1817669726359866577L),
-            "PHNL-NZAA watch@0.08" to Pin(289, 13601, 7399394815666237770L, 306, 13600, 49800496090780223L),
-            "PHNL-NZAA watch@0.01" to Pin(203, 8737, -3485223281758198479L, 218, 8735, 7454758084695836298L),
+            "PHNL-NZAA watch@0.08" to Pin(286, 13538, -5451756396941651032L, 303, 13537, 4018026452928031174L),
+            "PHNL-NZAA watch@0.01" to Pin(201, 8726, 3120472577576572631L, 216, 8724, -2556251643502669259L),
         )
     }
 }

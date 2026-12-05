@@ -264,38 +264,48 @@ object Silhouette {
         // parked them stick out of it.
         val blades = considered.filter { BLADE.containsMatchIn(it.path) && !NOT_BLADE.containsMatchIn(it.name) }
         val measurable = considered.filter { BLADE.containsMatchIn(it.path) && !NOT_MEASURABLE.containsMatchIn(it.name) }
-        if (autoProps) considered.mapNotNullTo(discs) { blurDisc(it)?.let { disc -> sizedFromBlades(disc, measurable) } }
-        discs += source.extras.mapNotNull(::explicitDisc)
-        val propBlades = blades.filter { blade ->
+        val autoDiscs = if (autoProps) {
+            considered.mapNotNull { instance ->
+                blurDisc(instance)?.let { disc ->
+                    val sized = sizedFromBlades(disc, measurable)
+                    val shift = source.shifts.firstOrNull { it.pattern.containsMatchIn(instance.path) }
+                    sized to shift
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val explicitDiscs = source.extras.mapNotNull(::explicitDisc)
+        // Match blades against unshifted auto-detected hubs and explicit discs,
+        // retaining the nearest 2D hub per blade for sideways trimming.
+        val matchDiscs = autoDiscs.map { it.first } + explicitDiscs
+        val propBladeHubs = HashMap<MeshInstance, Disc>()
+        for (blade in blades) {
             val e = Extent().apply { add(blade.positions) }
             val cx = -(e.minX + e.maxX) / 2
             val cy = -(e.minZ + e.maxZ) / 2
-            discs.any { it.kind == DiscKind.Prop && kotlin.math.hypot(cx - it.x, cy - it.y) < 0.6 * it.diameter }
-        }.toSet()
+            val hub = matchDiscs
+                .filter { it.kind == DiscKind.Prop && kotlin.math.hypot(cx - it.x, cy - it.y) < 0.6 * it.diameter }
+                .minByOrNull { kotlin.math.hypot(cx - it.x, cy - it.y) }
+            if (hub != null) propBladeHubs[blade] = hub
+        }
+        // Apply any manifest shift matching each auto-detected propeller node
+        // before rasterising its disc, while explicit discs keep declared coordinates.
+        for ((disc, shift) in autoDiscs) {
+            discs += if (shift != null) {
+                disc.copy(x = disc.x - shift.dx, y = disc.y - shift.dz)
+            } else {
+                disc
+            }
+        }
+        discs += explicitDiscs
         for (instance in considered) {
             // A propeller's still mesh often carries its spinner too: keep the
             // part close to the axis — spinner, hub, blade roots — and drop what
             // reaches out sideways. Dropping the whole mesh cost the TBM half a
             // metre of nose.
-            val hub = if (instance in propBlades) {
-                val e = Extent().apply { add(instance.positions) }
-                val cx = -(e.minX + e.maxX) / 2
-                discs.filter { it.kind == DiscKind.Prop }.minByOrNull { abs(it.x - cx) }
-            } else {
-                null
-            }
-            if (Manifest.GLOBAL_EXCLUDE.containsMatchIn(instance.name)) continue
-            if (!keepGear && Manifest.GEAR_PATH.containsMatchIn(instance.path) &&
-                horizontalExtent(instance) < Manifest.GEAR_MAX_FRACTION * largest
-            ) {
-                continue
-            }
-            if (Manifest.GROUND_EQUIPMENT_PATH.containsMatchIn(instance.path)) continue
-            if (Manifest.LIGHT.containsMatchIn(instance.name) &&
-                horizontalExtent(instance) < Manifest.LIGHT_MAX_FRACTION * largest
-            ) {
-                continue
-            }
+            val hub = propBladeHubs[instance]
+            if (isDefaultExcluded(instance, largest, keepGear)) continue
             instances++
             val shift = source.shifts.firstOrNull { it.pattern.containsMatchIn(instance.path) }
             val dx = shift?.dx ?: 0.0
@@ -364,6 +374,21 @@ object Silhouette {
             if (!kept(x)) return
             minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
         }
+        val mirrorCut = when (mirror) {
+            null -> null
+            Side.Left -> MIRROR_SLACK_M
+            Side.Right -> -MIRROR_SLACK_M
+        }
+        fun extendEdge(x0: Double, y0: Double, x1: Double, y1: Double) {
+            val k0 = kept(x0)
+            val k1 = kept(x1)
+            if (k0) extend(x0, y0)
+            if (k1) extend(x1, y1)
+            if (mirrorCut != null && k0 != k1 && x1 != x0) {
+                val frac = (mirrorCut - x0) / (x1 - x0)
+                extend(mirrorCut, y0 + frac * (y1 - y0))
+            }
+        }
         val t = scene.triangles
         val discs = if (mirror == null) scene.discs else scene.discs.filter { kept(it.x) }.flatMap {
             if (abs(it.x) < MIRROR_SLACK_M) listOf(it) else listOf(it, it.copy(x = -it.x))
@@ -371,8 +396,17 @@ object Silhouette {
         if (bounds != null) {
             minX = bounds[0]; maxX = bounds[1]; minY = bounds[2]; maxY = bounds[3]
         } else {
-            for (i in t.indices step 2) extend(t[i], t[i + 1])
-            for ((xs, ys) in scene.polygons) for (i in xs.indices) extend(xs[i], ys[i])
+            for (i in t.indices step 6) {
+                extendEdge(t[i], t[i + 1], t[i + 2], t[i + 3])
+                extendEdge(t[i + 2], t[i + 3], t[i + 4], t[i + 5])
+                extendEdge(t[i + 4], t[i + 5], t[i], t[i + 1])
+            }
+            for ((xs, ys) in scene.polygons) {
+                for (i in xs.indices) {
+                    val j = (i + 1) % xs.size
+                    extendEdge(xs[i], ys[i], xs[j], ys[j])
+                }
+            }
             for (d in discs) {
                 val r = d.diameter / 2
                 extend(d.x - r, d.y - if (d.kind == DiscKind.Rotor) r else 0.0)
@@ -499,9 +533,26 @@ object Silhouette {
     }
 
     /** The longer side of a mesh's footprint seen from above, in metres. */
-    private fun horizontalExtent(instance: MeshInstance): Double {
+    internal fun horizontalExtent(instance: MeshInstance): Double {
         val e = Extent().apply { add(instance.positions) }
         return max(e.maxX - e.minX, e.maxZ - e.minZ)
+    }
+
+    /** Shared default exclusion rule used by both [traced] and `inspect`. */
+    internal fun isDefaultExcluded(instance: MeshInstance, largest: Double, keepGear: Boolean = false): Boolean {
+        if (Manifest.GLOBAL_EXCLUDE.containsMatchIn(instance.name)) return true
+        if (!keepGear && Manifest.GEAR_PATH.containsMatchIn(instance.path) &&
+            horizontalExtent(instance) < Manifest.GEAR_MAX_FRACTION * largest
+        ) {
+            return true
+        }
+        if (Manifest.GROUND_EQUIPMENT_PATH.containsMatchIn(instance.path)) return true
+        if (Manifest.LIGHT.containsMatchIn(instance.name) &&
+            horizontalExtent(instance) < Manifest.LIGHT_MAX_FRACTION * largest
+        ) {
+            return true
+        }
+        return false
     }
 
     /** `prop(x,z,d)` or `rotor(x,z,d,blades[,angle])`, in model metres and degrees from the nose, clockwise. */

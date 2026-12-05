@@ -159,8 +159,9 @@ object Simplify {
     private fun distance(px: Double, py: Double, ax: Double, ay: Double, bx: Double, by: Double): Double {
         val dx = bx - ax
         val dy = by - ay
-        val length = hypot(dx, dy)
-        if (length < 1e-12) return hypot(px - ax, py - ay)
-        return abs((px - ax) * dy - (py - ay) * dx) / length
+        val lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-24) return hypot(px - ax, py - ay)
+        val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+        return hypot(px - (ax + t * dx), py - (ay + t * dy))
     }
 }

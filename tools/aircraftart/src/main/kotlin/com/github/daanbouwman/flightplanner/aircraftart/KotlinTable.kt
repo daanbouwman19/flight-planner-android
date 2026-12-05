@@ -89,7 +89,7 @@ object KotlinTable {
             appendLine("    )")
             appendLine("}")
         }
-        file.parentFile.mkdirs()
+        file.parentFile?.mkdirs()
         file.writeText(text)
     }
 

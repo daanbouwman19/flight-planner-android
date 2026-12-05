@@ -26,6 +26,9 @@ class Ring(val lon: DoubleArray, val lat: DoubleArray) {
     val latSpan: Double get() = lat.max() - lat.min()
 }
 
+/** One polygon: an exterior ring plus any interior island/hole rings belonging to it. */
+class PolygonRings(val exterior: Ring, val holes: List<Ring>)
+
 /**
  * Reads land rings out of a Natural Earth GeoJSON snapshot.
  *
@@ -48,29 +51,38 @@ object GeoJson {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun readLandRings(file: File): List<Ring> {
+    fun readLandRings(file: File): List<Ring> =
+        readPolygons(file).flatMap { listOf(it.exterior) + it.holes }
+
+    fun readPolygons(file: File): List<PolygonRings> {
         val root = json.parseToJsonElement(file.readText()).jsonObject
         val type = root["type"]?.jsonPrimitive?.content
         check(type == "FeatureCollection") { "Expected a FeatureCollection, got $type" }
 
-        val rings = ArrayList<Ring>()
+        val polygons = ArrayList<PolygonRings>()
         val features = root["features"]?.jsonArray ?: error("GeoJSON has no features")
         for (feature in features) {
             val geometry = feature.jsonObject["geometry"]?.jsonObject
                 ?: error("Feature without geometry")
-            rings += ringsOf(geometry)
+            polygons += polygonsOf(geometry)
         }
-        check(rings.isNotEmpty()) { "No land rings in ${file.path}" }
-        return rings
+        check(polygons.isNotEmpty()) { "No polygons in ${file.path}" }
+        return polygons
     }
 
-    private fun ringsOf(geometry: JsonObject): List<Ring> {
+    private fun polygonsOf(geometry: JsonObject): List<PolygonRings> {
         val coordinates = geometry["coordinates"]?.jsonArray ?: error("Geometry without coordinates")
         return when (val type = geometry["type"]?.jsonPrimitive?.content) {
-            "Polygon" -> coordinates.map { ring(it.jsonArray) }
-            "MultiPolygon" -> coordinates.flatMap { polygon -> polygon.jsonArray.map { ring(it.jsonArray) } }
+            "Polygon" -> listOf(polygon(coordinates))
+            "MultiPolygon" -> coordinates.map { polygon(it.jsonArray) }
             else -> error("Unsupported geometry type '$type'; expected Polygon or MultiPolygon")
         }
+    }
+
+    private fun polygon(ringsJson: JsonArray): PolygonRings {
+        require(ringsJson.isNotEmpty()) { "Polygon has no rings" }
+        val rings = ringsJson.map { ring(it.jsonArray) }
+        return PolygonRings(exterior = rings.first(), holes = rings.drop(1))
     }
 
     private fun ring(points: JsonArray): Ring {

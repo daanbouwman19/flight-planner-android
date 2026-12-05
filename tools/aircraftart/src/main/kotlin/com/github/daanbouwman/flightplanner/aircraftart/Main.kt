@@ -33,12 +33,13 @@ private fun inspect(args: List<String>) {
     val filter = args.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { Regex(it, RegexOption.IGNORE_CASE) }
     val restSkin = args.getOrNull(2)?.let { Regex(it, RegexOption.IGNORE_CASE) }
     val instances = Gltf.load(file).instances(restSkin)
+    val largest = instances.maxOfOrNull { Silhouette.horizontalExtent(it) } ?: 0.0
     val all = Extent()
     for (instance in instances) {
         val e = Extent().apply { add(instance.positions) }
         all.add(instance.positions)
         if (filter != null && !filter.containsMatchIn(instance.path)) continue
-        val dropped = if (Manifest.GLOBAL_EXCLUDE.containsMatchIn(instance.name) || Manifest.GEAR_PATH.containsMatchIn(instance.path) || Manifest.GROUND_EQUIPMENT_PATH.containsMatchIn(instance.path)) "-" else " "
+        val dropped = if (Silhouette.isDefaultExcluded(instance, largest)) "-" else " "
         println(
             format(
                 "%s%6d tris  x %7.2f..%7.2f  y %7.2f..%7.2f  z %7.2f..%7.2f  %s",
@@ -80,14 +81,18 @@ data class Options(
                 map[key.removePrefix("--")] = args[i + 1]
                 i += 2
             }
+            val only = map["only"]?.let { Regex(it) }
+            // Filtered builds default to preview-only so `build --only ^a32` works on a
+            // clean cache without overwriting the shipped table unless `--table` is passed.
+            val tableArg = map["table"] ?: if (only == null) TABLE_PATH else "none"
             return Options(
                 simRoot = File(map["sim-root"] ?: "H:/flightsim"),
                 manifest = File(map["manifest"] ?: "tools/aircraftart/data/shapes.ini"),
                 drawnDir = File(map["drawn"] ?: "tools/aircraftart/data/drawn"),
-                only = map["only"]?.let { Regex(it) },
+                only = only,
                 buildDir = File(map["out"] ?: "tools/aircraftart/build/silhouettes"),
                 seed = File(map["seed"] ?: "app/src/main/assets/seed/aircrafts.csv"),
-                table = (map["table"] ?: TABLE_PATH).takeUnless { it == "none" }?.let(::File),
+                table = tableArg.takeUnless { it == "none" }?.let(::File),
                 zoom = map["zoom"],
                 look = map["look"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
             )
@@ -106,6 +111,8 @@ private fun build(opts: Options) {
         val built = runCatching { Silhouette.build(source, opts.simRoot, opts.drawnDir) }
             .onFailure { error ->
                 failures++
+                // Invalidate any stale cached outline so a later partial build cannot publish it.
+                File(cacheDir, "${source.id}.json").delete()
                 println("FAIL ${source.id}: $error")
                 error.stackTrace.take(4).forEach { println("         at $it") }
             }
@@ -172,12 +179,19 @@ private fun build(opts: Options) {
     if (opts.table != null) {
         if (failures > 0) {
             println("Skipping table write because $failures shape(s) failed.")
-            kotlin.system.exitProcess(1)
+            exitProcess(1)
+        }
+        if (flagged.isNotEmpty()) {
+            println(
+                "Skipping table write because ${flagged.size} shape(s) are outside manifest tolerance: " +
+                    flagged.joinToString { it.first.id },
+            )
+            exitProcess(1)
         }
         KotlinTable.write(opts.table, sources, cached, seed)
         println("Table: ${opts.table.absolutePath}")
     } else if (failures > 0) {
-        kotlin.system.exitProcess(1)
+        exitProcess(1)
     }
 }
 

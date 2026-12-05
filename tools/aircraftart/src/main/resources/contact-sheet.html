@@ -173,7 +173,13 @@ h2 { font-family: var(--display); font-weight: 700; font-size: 26px; margin: 0; 
     host.innerHTML = '';
     values.forEach(function (v) {
       var b = el('button', { type: 'button', class: 'chip', 'aria-pressed': String(state[key] === v), text: v });
-      b.addEventListener('click', function () { state[key] = v; chipRow(host, values, key); render(); });
+      b.addEventListener('click', function () {
+        state[key] = v;
+        Array.prototype.forEach.call(host.children, function (chip, i) {
+          chip.setAttribute('aria-pressed', String(values[i] === v));
+        });
+        render();
+      });
       host.appendChild(b);
     });
   }

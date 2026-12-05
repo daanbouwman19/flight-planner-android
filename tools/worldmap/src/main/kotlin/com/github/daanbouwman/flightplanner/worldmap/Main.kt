@@ -81,11 +81,17 @@ fun main(args: Array<String>) {
     }
 
     opts.lakes?.let { lakesFile ->
-        val lakes = GeoJson.readLandRings(lakesFile)
-            .map(::simplify)
-            .filter { it.size >= MIN_RING_POINTS && Simplify.isVisible(it, opts.minSpan) }
+        val lakes = GeoJson.readPolygons(lakesFile).mapNotNull { poly ->
+            val exterior = simplify(poly.exterior)
+            if (exterior.size < MIN_RING_POINTS || !Simplify.isVisible(exterior, opts.minSpan)) return@mapNotNull null
+            val islands = poly.holes
+                .map(::simplify)
+                .filter { it.size >= MIN_RING_POINTS && Simplify.isVisible(it, opts.minSpan) }
+            PolygonRings(exterior = exterior, holes = islands)
+        }
+        val visibleRings = lakes.sumOf { 1 + it.holes.size }
         val holes = lakeHoles(land = assemble(kept), lakes = lakes)
-        println(format("Lakes:  %,d visible -> %,d cut as holes (the rest already water)", lakes.size, holes.size))
+        println(format("Lakes:  %,d visible rings -> %,d cut as holes (the rest already water or duplicate)", visibleRings, holes.size))
         kept += holes
     }
 
@@ -135,37 +141,127 @@ fun main(args: Array<String>) {
 private const val MIN_RING_POINTS = 4 // three corners plus the repeated closing point
 
 /**
- * The lake rings to cut out of [land]: those whose inside still reads as land.
+ * The lake rings to cut out of [land]: those whose exterior's inside still
+ * reads as land, deduplicated and grouped with their island rings.
  *
  * The renderer fills even-odd, so a ring inside land is a hole — and a ring
  * that is *already* a hole in the land polygons, as the Caspian is in Eurasia,
- * would be crossed twice and fill back in as land. Each lake is therefore
- * tested against the land before any lake is added: kept where its interior
- * is land, skipped where it is already water. An island in a lake is a ring
- * of the lake feature too, and reads as land by the same test, so it is kept
- * and the even-odd fill puts it back above the water.
+ * would be crossed twice and fill back in as land. Each lake polygon is
+ * therefore tested against the land before any lake is added:
+ * - Equivalent duplicate rings (such as Natural Earth's duplicated Lake Volta
+ *   feature) are emitted once so their even-odd cuts cannot cancel each other.
+ * - When a lake's exterior is already water in [land], both the exterior and
+ *   its interior island rings are skipped together so islands already present
+ *   in [land] are not added a second time and flipped into water.
+ * - When a lake's exterior is cut into [land], its island rings are retained
+ *   with it so the even-odd fill puts them back above the water.
  */
-internal fun lakeHoles(land: WorldOutline, lakes: List<Ring>): List<Ring> =
-    lakes.filter { lake ->
-        val point = interiorPoint(lake) ?: return@filter false
-        containsPoint(land, point.first, point.second)
-    }
-
-/**
- * A point strictly inside [ring] — its vertex centroid where that falls inside,
- * as it does for nearly every lake, otherwise the first midpoint of a chord from
- * its first vertex that does. Null for a ring with no such chord, which is too
- * thin to matter.
- */
-internal fun interiorPoint(ring: Ring): Pair<Double, Double>? {
-    val candidates = buildList {
-        add(ring.lon.average() to ring.lat.average())
-        for (fraction in listOf(0.5, 0.33, 0.67, 0.25, 0.75)) {
-            val k = (ring.size * fraction).toInt().coerceIn(1, ring.size - 1)
-            add((ring.lon[0] + ring.lon[k]) / 2 to (ring.lat[0] + ring.lat[k]) / 2)
+internal fun lakeHoles(land: WorldOutline, lakes: List<PolygonRings>): List<Ring> {
+    val seen = HashSet<List<Long>>()
+    val out = ArrayList<Ring>()
+    for (lake in lakes) {
+        val extKey = canonicalRingKey(lake.exterior)
+        if (!seen.add(extKey)) continue
+        val point = interiorPoint(lake.exterior) ?: continue
+        if (!containsPoint(land, point.first, point.second)) continue
+        out += lake.exterior
+        for (island in lake.holes) {
+            if (seen.add(canonicalRingKey(island))) {
+                out += island
+            }
         }
     }
-    return candidates.firstOrNull { (lon, lat) -> ringContains(ring, lon, lat) }
+    return out
+}
+
+/**
+ * Canonical vertex sequence for a closed [ring], invariant to starting vertex
+ * and winding direction, so duplicate features in the source snapshot match.
+ */
+private fun canonicalRingKey(ring: Ring): List<Long> {
+    val end = if (ring.size > 1 && ring.lon[0] == ring.lon[ring.size - 1] && ring.lat[0] == ring.lat[ring.size - 1]) {
+        ring.size - 1
+    } else {
+        ring.size
+    }
+    if (end == 0) return emptyList()
+    val pts = Array(end) { i -> ring.lon[i].toBits() to ring.lat[i].toBits() }
+    var bestStart = 0
+    for (i in 1 until end) {
+        if (compareVertex(pts[i], pts[bestStart]) < 0) bestStart = i
+    }
+    val forward = List(end) { k -> pts[(bestStart + k) % end] }
+    val reverse = List(end) { k -> pts[(bestStart - k + end) % end] }
+    val chosen = if (compareVertexList(forward, reverse) <= 0) forward else reverse
+    return buildList(end * 2) {
+        for ((lonBits, latBits) in chosen) {
+            add(lonBits)
+            add(latBits)
+        }
+    }
+}
+
+private fun compareVertex(a: Pair<Long, Long>, b: Pair<Long, Long>): Int {
+    val lonCmp = a.first.compareTo(b.first)
+    return if (lonCmp != 0) lonCmp else a.second.compareTo(b.second)
+}
+
+private fun compareVertexList(a: List<Pair<Long, Long>>, b: List<Pair<Long, Long>>): Int {
+    for (i in a.indices) {
+        val cmp = compareVertex(a[i], b[i])
+        if (cmp != 0) return cmp
+    }
+    return 0
+}
+
+/**
+ * A point strictly inside [ring].
+ *
+ * Tries the vertex centroid first (fast path for convex/simple lakes), then
+ * scans horizontal mid-band lines between consecutive sorted vertex latitudes
+ * and picks the midpoint of the widest interior horizontal chord. Because no
+ * vertex lies on a mid-band latitude, every non-degenerate polygon yields a
+ * clean interior span — including deeply concave reservoirs like Bratsk.
+ */
+internal fun interiorPoint(ring: Ring): Pair<Double, Double>? {
+    if (ring.size < 3) return null
+    val cx = ring.lon.average()
+    val cy = ring.lat.average()
+    if (ringContains(ring, cx, cy)) return cx to cy
+
+    val uniqueLats = ring.lat.distinct().sorted()
+    if (uniqueLats.size < 2) return null
+
+    var bestSpan = 0.0
+    var bestPoint: Pair<Double, Double>? = null
+    val crossings = ArrayList<Double>()
+    for (band in 0 until uniqueLats.size - 1) {
+        val y = (uniqueLats[band] + uniqueLats[band + 1]) / 2.0
+        crossings.clear()
+        var j = ring.size - 1
+        for (i in 0 until ring.size) {
+            val yi = ring.lat[i]
+            val yj = ring.lat[j]
+            if ((yi > y) != (yj > y)) {
+                crossings += ring.lon[i] + (y - yi) / (yj - yi) * (ring.lon[j] - ring.lon[i])
+            }
+            j = i
+        }
+        crossings.sort()
+        var k = 0
+        while (k + 1 < crossings.size) {
+            val span = crossings[k + 1] - crossings[k]
+            if (span > bestSpan) {
+                val midX = (crossings[k] + crossings[k + 1]) / 2.0
+                if (ringContains(ring, midX, y)) {
+                    bestSpan = span
+                    bestPoint = midX to y
+                }
+            }
+            k += 2
+        }
+    }
+    return bestPoint
 }
 
 /** Even-odd point-in-polygon for one ring. */

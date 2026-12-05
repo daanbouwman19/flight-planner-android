@@ -89,7 +89,7 @@ class Gltf private constructor(
     /** Node transform components the posed animations set: node index to path ("translation" …) to value. */
     private val posed: Map<Int, Map<String, DoubleArray>> by lazy {
         val out = HashMap<Int, HashMap<String, DoubleArray>>()
-        val animations = json["animations"]?.jsonArray ?: return@lazy out
+        val animations = json["animations"]?.jsonArray ?: JsonArray(emptyList())
         val found = HashSet<String>()
         for (animationElement in animations) {
             val animation = animationElement.jsonObject
@@ -124,9 +124,14 @@ class Gltf private constructor(
         val valueOffset = if (stride == 3) 1 else 0
         fun value(key: Int) = DoubleArray(components) { raw[(key * stride + valueOffset) * components + it].toDouble() }
         val t = times.first() + fraction * (times.last() - times.first())
+        if (times.size == 1) return value(0)
+        if (interpolation == "STEP") {
+            var stepKey = 0
+            while (stepKey < times.size - 1 && times[stepKey + 1] <= t) stepKey++
+            return value(stepKey)
+        }
         var k = 0
         while (k < times.size - 2 && times[k + 1] < t) k++
-        if (times.size == 1 || interpolation == "STEP") return value(k)
         val span = (times[k + 1] - times[k]).toDouble()
         val u = if (span <= 0.0) 0.0 else ((t - times[k]) / span).coerceIn(0.0, 1.0)
         val a = value(k)
@@ -267,9 +272,9 @@ class Gltf private constructor(
         val indexCache = HashMap<Int, IntArray>()
         val vertexOut = ArrayList<Float>()
         val triangleOut = ArrayList<Int>()
-        // Model-space vertex index for each (accessor, source vertex), so a vertex
-        // shared by several primitives is transformed once.
-        val remap = HashMap<Long, Int>()
+        // Model-space vertex index for each (position, skin bindings, source vertex),
+        // so a vertex shared by primitives with the same binding is transformed once.
+        val remap = HashMap<VertexKey, Int>()
 
         for (primitiveElement in primitives) {
             val primitive = primitiveElement.jsonObject
@@ -282,8 +287,10 @@ class Gltf private constructor(
             val asobo = primitive["extras"]?.jsonObject?.get("ASOBO_primitive")?.jsonObject
             val baseVertex = asobo?.get("BaseVertexIndex")?.jsonPrimitive?.int ?: 0
             val attributes = primitive["attributes"]!!.jsonObject
-            val joints = skin?.let { attributes["JOINTS_0"]?.jsonPrimitive?.int }?.let { readFloats(it, 4) }
-            val weights = skin?.let { attributes["WEIGHTS_0"]?.jsonPrimitive?.int }?.let { readFloats(it, 4) }
+            val jointsAccessor = if (skin != null) attributes["JOINTS_0"]?.jsonPrimitive?.int else null
+            val weightsAccessor = if (skin != null) attributes["WEIGHTS_0"]?.jsonPrimitive?.int else null
+            val joints = jointsAccessor?.let { readFloats(it, 4) }
+            val weights = weightsAccessor?.let { readFloats(it, 4) }
             fun place(source: Int): DoubleArray {
                 val x = positions[source * 3].toDouble()
                 val y = positions[source * 3 + 1].toDouble()
@@ -325,7 +332,12 @@ class Gltf private constructor(
                     require(source in 0 until vertexCount) {
                         "Mesh $meshIndex: index $source outside $vertexCount vertices (base $baseVertex)"
                     }
-                    val key = (positionAccessor.toLong() shl 32) or source.toLong()
+                    val key = VertexKey(
+                        positionAccessor = positionAccessor,
+                        jointsAccessor = jointsAccessor ?: -1,
+                        weightsAccessor = weightsAccessor ?: -1,
+                        source = source,
+                    )
                     val target = remap.getOrPut(key) {
                         val p = place(source)
                         vertexOut += p[0].toFloat(); vertexOut += p[1].toFloat(); vertexOut += p[2].toFloat()
@@ -382,6 +394,13 @@ class Gltf private constructor(
 
     private data class View(val buffer: ByteBuffer, val offset: Int, val stride: Int)
 
+    private data class VertexKey(
+        val positionAccessor: Int,
+        val jointsAccessor: Int,
+        val weightsAccessor: Int,
+        val source: Int,
+    )
+
     private fun view(accessor: JsonObject, elementSize: Int): View {
         val viewIndex = accessor["bufferView"]!!.jsonPrimitive.int
         val view = bufferViews[viewIndex].jsonObject
@@ -412,7 +431,7 @@ class Gltf private constructor(
                 val uri = element.jsonObject["uri"]?.jsonPrimitive?.content
                     ?: error("${file.name}: embedded GLB buffers are not supported")
                 require(!uri.startsWith("data:")) { "${file.name}: data-URI buffers are not supported" }
-                val bin = File(file.parentFile, java.net.URLDecoder.decode(uri, Charsets.UTF_8))
+                val bin = File(file.parentFile, java.net.URLDecoder.decode(uri.replace("+", "%2B"), Charsets.UTF_8))
                 require(bin.isFile) { "${file.name}: buffer ${bin.name} is missing (encrypted package?)" }
                 ByteBuffer.wrap(bin.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
             } ?: emptyList()

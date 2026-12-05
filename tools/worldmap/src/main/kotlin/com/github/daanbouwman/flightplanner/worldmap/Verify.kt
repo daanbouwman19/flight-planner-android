@@ -169,6 +169,12 @@ private val PROBES = listOf(
     Probe("the Caspian Sea", 42.0, 50.5, land = false),
     Probe("Lake Victoria", -1.0, 33.0, land = false),
     Probe("Lake Superior", 47.7, -87.5, land = false),
+    // Lake Volta is duplicated in Natural Earth 50m; deduplication keeps its
+    // even-odd cut from cancelling itself out back to land.
+    Probe("Lake Volta", 7.669893, -0.231864, land = false),
+    // Bratsk Reservoir is deeply concave; the scanline interior-point finder
+    // keeps it from being dropped.
+    Probe("Bratsk Reservoir", 55.961340, 101.867024, land = false),
     Probe("Utrecht", 52.09, 5.12, land = true),
 )
 
