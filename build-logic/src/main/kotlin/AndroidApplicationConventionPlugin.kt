@@ -11,7 +11,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
 
         extensions.configure<ApplicationExtension> {
             enableKotlin = true
-            compileSdk = libs.int("compileSdk")
+            configureCompileSdk(libs)
 
             defaultConfig {
                 minSdk = libs.int("minSdk")

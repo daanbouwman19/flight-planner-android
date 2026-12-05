@@ -38,7 +38,7 @@ class AndroidBenchmarkConventionPlugin : Plugin<Project> {
 
         extensions.configure<TestExtension> {
             enableKotlin = true
-            compileSdk = libs.int("compileSdk")
+            configureCompileSdk(libs)
 
             defaultConfig {
                 minSdk = libs.int("minSdk")

@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.CommonExtension
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalog
@@ -8,6 +9,7 @@ import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 /** The single source of truth for JVM bytecode level across every module. */
 internal val JVM_VERSION = JavaVersion.VERSION_17
@@ -22,6 +24,26 @@ internal fun VersionCatalog.int(alias: String): Int =
         .toInt()
 
 /**
+ * Configures `compileSdk` from `libs.versions.toml`, supporting both integer
+ * (`"37"`) and minor-versioned (`"37.2"`) SDK strings.
+ */
+internal fun CommonExtension.configureCompileSdk(libs: VersionCatalog) {
+    val raw = libs.findVersion("compileSdk")
+        .orElseThrow { IllegalStateException("Missing version 'compileSdk' in libs.versions.toml") }
+        .requiredVersion
+    val parts = raw.split('.')
+    val major = parts[0].toInt()
+    val minor = parts.getOrNull(1)?.toInt()
+    compileSdk {
+        version = release(major) {
+            if (minor != null) {
+                minorApiLevel = minor
+            }
+        }
+    }
+}
+
+/**
  * Compiler options shared by every Kotlin module.
  *
  * Note there is deliberately no `-jvm-default` flag: since Kotlin 2.2 the default
@@ -31,12 +53,15 @@ internal fun VersionCatalog.int(alias: String): Int =
 internal fun Project.configureKotlinAndroid() {
     extensions.getByType<KotlinAndroidProjectExtension>().compilerOptions {
         jvmTarget.set(JVM_TARGET)
+        // Hilt 2.61's shaded kotlin-metadata-jvm only reads up to Kotlin 2.4 metadata.
+        languageVersion.set(KotlinVersion.KOTLIN_2_4)
     }
 }
 
 internal fun Project.configureKotlinJvm() {
     extensions.getByType<KotlinJvmProjectExtension>().compilerOptions {
         jvmTarget.set(JVM_TARGET)
+        languageVersion.set(KotlinVersion.KOTLIN_2_4)
     }
 }
 

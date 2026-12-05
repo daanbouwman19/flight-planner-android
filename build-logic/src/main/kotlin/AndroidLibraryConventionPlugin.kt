@@ -10,7 +10,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
 
         extensions.configure<LibraryExtension> {
             enableKotlin = true
-            compileSdk = libs.int("compileSdk")
+            configureCompileSdk(libs)
 
             defaultConfig {
                 minSdk = libs.int("minSdk")
