@@ -153,19 +153,21 @@ class ChallengeWidget : GlanceAppWidget() {
         /** Four cells wide: the full card. */
         val WIDE: DpSize = DpSize(250.dp, 100.dp)
 
-        internal val PREVIEW_STATE = ChallengeState.Ready(
-            date = LocalDate.of(2026, 9, 16),
-            departureIcao = "EHAM",
-            destinationIcao = "KJFK",
-            // The seed fleet's own 787, as the aircraft widget's preview names it,
-            // so the outline drawn on the leg is the airframe the card names.
-            aircraftName = "Boeing 787-10 Dreamliner",
-            distanceText = "3,162 NM",
-            eteText = "6:33",
-            arc = RouteArc.sampleGeographic(52.3086, 4.7639, 40.6398, -73.7789, samples = RouteArc.CARD_SAMPLES),
-            route = Destination.RouteDetail("EHAM", "KJFK", aircraftId = 0, distanceNm = 3_162),
-            shape = AircraftArt.byId("b78x"),
-        )
+        internal val PREVIEW_STATE: ChallengeState.Ready by lazy {
+            ChallengeState.Ready(
+                date = LocalDate.of(2026, 9, 16),
+                departureIcao = "EHAM",
+                destinationIcao = "KJFK",
+                // The seed fleet's own 787, as the aircraft widget's preview names it,
+                // so the outline drawn on the leg is the airframe the card names.
+                aircraftName = "Boeing 787-10 Dreamliner",
+                distanceText = "3,162 NM",
+                eteText = "6:33",
+                arc = RouteArc.sampleGeographic(52.3086, 4.7639, 40.6398, -73.7789, samples = RouteArc.CARD_SAMPLES),
+                route = Destination.RouteDetail("EHAM", "KJFK", aircraftId = 0, distanceNm = 3_162),
+                shape = AircraftArt.byId("b78x"),
+            )
+        }
     }
 }
 
@@ -173,20 +175,32 @@ class ChallengeWidget : GlanceAppWidget() {
 class ChallengeMap(val land: Bitmap, val casing: Bitmap, val route: Bitmap)
 
 /**
+ * Cap for the widget map's bitmap density.
+ *
+ * `SizeMode.Exact` serialises one set of three `ARGB_8888` layers per launcher
+ * orientation grant into one `RemoteViews`. At 3.5×–4× display density on a 4×2
+ * grant that can exceed AOSP's `1.5 × screen` widget bitmap memory cap; capping
+ * at 2× keeps total bitmap memory well under the limit across both orientations
+ * while keeping the 8 %/16 % alpha map crisp under `FillBounds`.
+ */
+private const val MAX_MAP_RENDER_DENSITY = 2f
+
+/**
  * Renders the map for a card of [size] at [density], or null when the state
  * has no route. Pixels, not dp: the bitmap is shown `FillBounds` in a box of
- * exactly this size, so rendering at the box's own pixel size is what keeps a
- * 1 dp coast one device pixel wide.
+ * exactly this size, with density capped by [MAX_MAP_RENDER_DENSITY] to stay
+ * within Android's `RemoteViews` bitmap memory budget.
  */
 fun renderChallengeMap(state: ChallengeState, outline: WorldOutline, size: DpSize, density: Density): ChallengeMap? {
     val ready = state as? ChallengeState.Ready ?: return null
-    val layers = with(density) {
+    val effectiveDensity = Density(minOf(density.density, MAX_MAP_RENDER_DENSITY))
+    val layers = with(effectiveDensity) {
         renderRouteMapLayers(
             arc = ready.arc,
             outline = outline,
             widthPx = size.width.roundToPx(),
             heightPx = size.height.roundToPx(),
-            density = density,
+            density = effectiveDensity,
             // The band the airframe line is printed across; the route is framed
             // below it, exactly as on the route card.
             topInsetPx = (WidgetPadding + TITLE_LINE).toPx(),
@@ -205,15 +219,16 @@ fun renderChallengeMap(state: ChallengeState, outline: WorldOutline, size: DpSiz
 private fun ChallengeSurface(state: ChallengeState, outline: WorldOutline, palette: WidgetPalette) {
     val context = LocalContext.current
     val size = LocalSize.current
+    val density = context.resources.displayMetrics.density
     val request = when (state) {
         is ChallengeState.Ready -> LaunchRequest.OpenRoute(state.route)
         ChallengeState.FleetEmpty, ChallengeState.Unavailable -> LaunchRequest.GenerateRoutes
     }
     val open = actionStartActivity(Intent(context, MainActivity::class.java).putLaunchRequest(request))
-    // Once per size, not per recomposition: Glance composes each responsive
+    // Once per size, not per recomposition: Glance composes each exact
     // size separately and this is three bitmap fills.
-    val map = remember(state, outline, size) {
-        renderChallengeMap(state, outline, size, Density(context.resources.displayMetrics.density))
+    val map = remember(state, outline, size, density) {
+        renderChallengeMap(state, outline, size, Density(density))
     }
     Box(
         modifier = GlanceModifier

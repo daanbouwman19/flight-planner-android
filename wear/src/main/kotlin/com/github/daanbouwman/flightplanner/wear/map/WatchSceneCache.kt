@@ -126,11 +126,20 @@ internal class WatchSceneCache<S : Any>(
         route: WatchRouteCard,
         outline: WorldOutline,
         face: WatchFace,
-    ): Built<S> = try {
-        val built = Built(build(route, outline, face))
-        synchronized(entries) { entries.getOrPut(key) { built } }
-    } finally {
-        if (claimed) synchronized(entries) { building.remove(key) }
+    ): Built<S> {
+        var stillClaimed = claimed
+        return try {
+            val built = Built(build(route, outline, face))
+            synchronized(entries) {
+                if (stillClaimed) {
+                    building.remove(key)
+                    stillClaimed = false
+                }
+                entries.getOrPut(key) { built }
+            }
+        } finally {
+            if (stillClaimed) synchronized(entries) { building.remove(key) }
+        }
     }
 
     companion object {

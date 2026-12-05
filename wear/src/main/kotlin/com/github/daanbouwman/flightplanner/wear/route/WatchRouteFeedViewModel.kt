@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import kotlin.random.Random
 
 /**
  * The route feed's state, and the two things the wearer can do to it: swipe to
@@ -56,6 +57,7 @@ class WatchRouteFeedViewModel internal constructor(
     private val handoff: suspend (WatchRouteCard) -> HandoffResult,
     private val generatorDispatcher: CoroutineDispatcher,
     buildScene: (WatchRouteCard, WorldOutline, WatchFace) -> RouteMapScene? = ::watchRouteScene,
+    private val random: Random = Random.Default,
 ) : ViewModel() {
 
     @Inject
@@ -108,6 +110,12 @@ class WatchRouteFeedViewModel internal constructor(
     private var face: WatchFace? = null
     private var settledPage = 0
 
+    /**
+     * Serialises background scene prefetches so rapid flicks never fan out
+     * concurrent 40k-point `projectOutline` builds across all watch CPU cores.
+     */
+    private val prefetchDispatcher = generatorDispatcher.limitedParallelism(1)
+
     /** The in-flight scene prefetch; a newer settle replaces it. */
     private var prefetch: Job? = null
 
@@ -121,7 +129,7 @@ class WatchRouteFeedViewModel internal constructor(
         val outline = read { loadOutline() } ?: return fail()
         if (fleet.isEmpty()) return fail()
 
-        val source = WatchRouteFeed(index, fleet, generatorDispatcher)
+        val source = WatchRouteFeed(index, fleet, generatorDispatcher, random = random)
         feed = source
         val first = read { source.nextBatch() } ?: return fail()
         if (first.isEmpty()) return fail()
@@ -132,7 +140,7 @@ class WatchRouteFeedViewModel internal constructor(
         // assets are read — and if it has not, the first draw builds the map as
         // any miss does. The two pages after it follow, below.
         face?.let { measured ->
-            withContext(generatorDispatcher) { read { sceneCache.prefetch(first.first(), outline, measured) } }
+            withContext(prefetchDispatcher) { read { sceneCache.prefetch(first.first(), outline, measured) } }
         }
         _state.value = WatchRouteFeedState.Ready(first, outline)
         prefetchAround(settledPage)
@@ -149,6 +157,7 @@ class WatchRouteFeedViewModel internal constructor(
      * repeat costs four look-ups and builds nothing.
      */
     internal fun onFaceMeasured(face: WatchFace) {
+        if (face.extentPx <= 0 || !face.density.isFinite() || face.density <= 0f) return
         this.face = face
         prefetchAround(settledPage)
     }
@@ -179,9 +188,12 @@ class WatchRouteFeedViewModel internal constructor(
             // that this could be stale against — but reading it here keeps that
             // true if something ever does.
             val current = _state.value as? WatchRouteFeedState.Ready ?: return@launch
+            val sizeBefore = current.routes.size
             _state.value = current.copy(routes = current.routes + more)
-            // The window may now reach pages that did not exist at the settle.
-            prefetchAround(settledPage)
+            // Only restart prefetch when the append actually unlocked pages in the current window.
+            if (settledPage + PREFETCH_OFFSETS.max() >= sizeBefore) {
+                prefetchAround(settledPage)
+            }
         }
     }
 
@@ -201,7 +213,7 @@ class WatchRouteFeedViewModel internal constructor(
         val ready = _state.value as? WatchRouteFeedState.Ready ?: return
         val face = face ?: return
         prefetch?.cancel()
-        prefetch = viewModelScope.launch(generatorDispatcher) {
+        prefetch = viewModelScope.launch(prefetchDispatcher) {
             for (offset in PREFETCH_OFFSETS) {
                 val route = ready.routes.getOrNull(page + offset) ?: continue
                 ensureActive()
@@ -245,7 +257,7 @@ class WatchRouteFeedViewModel internal constructor(
         block()
     } catch (cancellation: CancellationException) {
         throw cancellation
-    } catch (failure: Throwable) {
+    } catch (failure: Exception) {
         Log.w(TAG, "A route-feed read failed", failure)
         null
     }

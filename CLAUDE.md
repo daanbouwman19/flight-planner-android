@@ -27,16 +27,16 @@ These are not preferences. Breaking one is a defect even when it compiles.
 
 ### Material 3 Expressive is reached only through `:core:designsystem`
 
-`material3` is pinned to **`1.5.0-alpha26`**, above the Compose BOM, because the
-BOM's 1.4.0 has no usable Expressive surface at all. Pinning an alpha of the
-largest dependency is a real risk, and the *only* thing containing it is that
+`material3` is now on **`1.5.0`** (matching Compose BOM `2026.12.00`), after
+spending early development pinned to `1.5.0-alpha26` above the BOM. The
+Expressive surface still carries `@ExperimentalMaterial3ExpressiveApi`, so
 screens never import an Expressive symbol directly.
 
 So in `:app` and any `:feature:*` module, do not import `MaterialShapes`,
 `MotionScheme`, `LoadingIndicator`, `ButtonGroup`, `FloatingToolbar`,
 `SplitButtonLayout`, `FloatingActionButtonMenu` or the wavy progress indicators.
-If you need one, surface it from `:core:designsystem` first. A breaking alpha bump
-must stay a one-module change.
+If you need one, surface it from `:core:designsystem` first. Any future
+Expressive API change stays a one-module change.
 
 ### Never call `spring()` or `tween()` outside `:core:designsystem`
 

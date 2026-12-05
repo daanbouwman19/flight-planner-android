@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
@@ -105,6 +107,12 @@ fun RouteMap(
     routeColor: Color = MaterialTheme.colorScheme.primary,
     casingColor: Color = MaterialTheme.colorScheme.surfaceContainer,
 ) {
+    // Isolate inks from `drawWithCache` so a theme or surface-colour change
+    // redraws the cached scene without re-projecting the 1:50m world outline.
+    val latestLandColor by rememberUpdatedState(landColor)
+    val latestCoastColor by rememberUpdatedState(coastColor)
+    val latestRouteColor by rememberUpdatedState(routeColor)
+    val latestCasingColor by rememberUpdatedState(casingColor)
     Box(
         modifier = modifier
             .clearAndSetSemantics { }
@@ -149,10 +157,10 @@ fun RouteMap(
                     clipRect {
                         drawRouteMap(
                             scene = scene,
-                            landColor = landColor,
-                            coastColor = coastColor,
-                            routeColor = routeColor,
-                            casingColor = casingColor,
+                            landColor = latestLandColor,
+                            coastColor = latestCoastColor,
+                            routeColor = latestRouteColor,
+                            casingColor = latestCasingColor,
                         )
                     }
                 }

@@ -74,7 +74,9 @@ class WorldOutline(
         for (ring in 0 until ringCount) {
             val from = ringStart[ring]
             val to = ringStart[ring + 1]
-            require(to > from) { "Ring $ring is empty" }
+            require(from >= 0 && to > from && to <= lon.size) {
+                "Ring $ring has invalid range $from..$to for ${lon.size} points"
+            }
             if (to - from > longest) longest = to - from
             var minLon = lon[from]
             var maxLon = lon[from]

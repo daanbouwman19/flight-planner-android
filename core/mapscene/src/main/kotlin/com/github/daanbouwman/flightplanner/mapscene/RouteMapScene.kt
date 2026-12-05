@@ -62,7 +62,18 @@ class RouteMapScene internal constructor(
     internal val casing: Float,
     internal val endpointRadius: Float,
     internal val endpointStroke: Float,
-)
+) {
+    internal val graticuleStrokeStyle: Stroke = Stroke(width = coastWidth, cap = StrokeCap.Round)
+    internal val coastStrokeStyle: Stroke = Stroke(width = coastWidth, join = StrokeJoin.Bevel, cap = StrokeCap.Butt)
+    internal val routeCasingStrokeStyle: Stroke = Stroke(width = casingWidth, join = StrokeJoin.Round, cap = StrokeCap.Round)
+    internal val routeStrokeStyle: Stroke = Stroke(width = routeWidth, join = StrokeJoin.Round, cap = StrokeCap.Round)
+    internal val arrowCasingStrokeStyle: Stroke = Stroke(width = 2f * casing, join = StrokeJoin.Round, cap = StrokeCap.Round)
+    internal val planeCasingStrokeStyle: Stroke? = plane?.let {
+        Stroke(width = 2f * casing / it.scale, join = StrokeJoin.Round)
+    }
+    internal val endpointCasingStrokeStyle: Stroke = Stroke(width = endpointStroke + 2f * casing)
+    internal val endpointStrokeStyle: Stroke = Stroke(width = endpointStroke)
+}
 
 /**
  * Builds the scene for a canvas of [width] × [height] pixels, or null when
@@ -90,8 +101,13 @@ fun routeMapScene(
     aircraft: AircraftShape? = null,
     style: RouteMapStyle = RouteMapStyle.Card,
 ): RouteMapScene? = with(density) {
-    if (arc.size < 2 || width <= 0f || height <= 0f) return null
+    if (arc.size < 2 || !width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return null
 
+    val insetFraction = if (topInsetPx.isFinite()) {
+        (topInsetPx / height).toDouble().coerceIn(0.0, MaxTopInsetFraction)
+    } else {
+        0.0
+    }
     val frame = MapFrame.forRoute(
         lats = arc.lats,
         lons = arc.lons,
@@ -99,7 +115,7 @@ fun routeMapScene(
         paddingFraction = style.paddingFraction,
         // Clamped so a map shorter than its inset — a card squeezed by a huge
         // font scale — degrades to a symmetric frame rather than to no frame.
-        topInsetFraction = (topInsetPx / height).toDouble().coerceIn(0.0, MaxTopInsetFraction),
+        topInsetFraction = insetFraction,
     )
 
     // A margin, so a coast just off the card still contributes the segment that
@@ -166,6 +182,13 @@ fun routeMapScene(
 
     val routeWidth = RouteStrokeDp.dp.toPx()
     val casing = CasingDp.dp.toPx()
+    val departure = Offset(projected[0] * width, projected[1] * height)
+    val destination = Offset(projected[projected.size - 2] * width, projected[projected.size - 1] * height)
+    val hop = if (arc.size == 2) {
+        Offset((departure.x + destination.x) / 2f, (departure.y + destination.y) / 2f)
+    } else {
+        Offset(projected[midpoint * 2] * width, projected[midpoint * 2 + 1] * height)
+    }
     RouteMapScene(
         landPath = landPath,
         coastPath = coastPath,
@@ -174,9 +197,9 @@ fun routeMapScene(
         arrow = arrow,
         planePath = if (plane != null && aircraft != null) silhouettePath(aircraft) else null,
         plane = plane,
-        departure = Offset(projected[0] * width, projected[1] * height),
-        destination = Offset(projected[projected.size - 2] * width, projected[projected.size - 1] * height),
-        hop = Offset(projected[midpoint * 2] * width, projected[midpoint * 2 + 1] * height),
+        departure = departure,
+        destination = destination,
+        hop = hop,
         shortHop = shortHop,
         endpoints = style.endpoints,
         coastWidth = CoastStrokeDp.dp.toPx(),
@@ -209,6 +232,12 @@ enum class RouteMapLayer {
 
     /** The route, its arrowhead or aircraft, and its endpoint markers. */
     Route,
+    ;
+
+    companion object {
+        /** Shared default layer set so omitted `layers` calls do not allocate per frame. */
+        val All: Set<RouteMapLayer> = entries.toSet()
+    }
 }
 
 /**
@@ -227,7 +256,7 @@ fun DrawScope.drawRouteMap(
     coastColor: Color,
     routeColor: Color,
     casingColor: Color,
-    layers: Set<RouteMapLayer> = RouteMapLayer.entries.toSet(),
+    layers: Set<RouteMapLayer> = RouteMapLayer.All,
 ) {
     val land = RouteMapLayer.Land in layers
     val casing = RouteMapLayer.Casing in layers
@@ -236,7 +265,7 @@ fun DrawScope.drawRouteMap(
     if (land) {
         drawPath(scene.landPath, landColor)
         scene.graticulePath?.let {
-            drawPath(path = it, color = landColor, style = Stroke(width = scene.coastWidth, cap = StrokeCap.Round))
+            drawPath(path = it, color = landColor, style = scene.graticuleStrokeStyle)
         }
         // Bevel joins and butt caps, where the route below keeps round ones.
         // The coast is a few thousand segments redrawn every frame, and a round
@@ -245,7 +274,7 @@ fun DrawScope.drawRouteMap(
         drawPath(
             path = scene.coastPath,
             color = coastColor,
-            style = Stroke(width = scene.coastWidth, join = StrokeJoin.Bevel, cap = StrokeCap.Butt),
+            style = scene.coastStrokeStyle,
         )
     }
 
@@ -255,14 +284,14 @@ fun DrawScope.drawRouteMap(
         drawPath(
             path = scene.routePath,
             color = casingColor,
-            style = Stroke(width = scene.casingWidth, join = StrokeJoin.Round, cap = StrokeCap.Round),
+            style = scene.routeCasingStrokeStyle,
         )
     }
     if (route) {
         drawPath(
             path = scene.routePath,
             color = routeColor,
-            style = Stroke(width = scene.routeWidth, join = StrokeJoin.Round, cap = StrokeCap.Round),
+            style = scene.routeStrokeStyle,
         )
     }
 
@@ -275,7 +304,7 @@ fun DrawScope.drawRouteMap(
             drawPath(
                 path = head,
                 color = casingColor,
-                style = Stroke(width = 2f * scene.casing, join = StrokeJoin.Round, cap = StrokeCap.Round),
+                style = scene.arrowCasingStrokeStyle,
             )
         }
         if (route) drawPath(path = head, color = routeColor)
@@ -296,11 +325,13 @@ fun DrawScope.drawRouteMap(
             translate(-plane.pivotX, -plane.pivotY)
         }) {
             if (casing) {
-                drawPath(
-                    path = planePath,
-                    color = casingColor,
-                    style = Stroke(width = 2f * scene.casing / plane.scale, join = StrokeJoin.Round),
-                )
+                scene.planeCasingStrokeStyle?.let { stroke ->
+                    drawPath(
+                        path = planePath,
+                        color = casingColor,
+                        style = stroke,
+                    )
+                }
             }
             if (route) drawPath(path = planePath, color = routeColor)
         }
@@ -321,7 +352,7 @@ fun DrawScope.drawRouteMap(
                 color = casingColor,
                 radius = scene.endpointRadius + scene.casing,
                 center = scene.hop,
-                style = Stroke(width = scene.endpointStroke + 2f * scene.casing),
+                style = scene.endpointCasingStrokeStyle,
             )
         }
         if (route) {
@@ -329,7 +360,7 @@ fun DrawScope.drawRouteMap(
                 color = routeColor,
                 radius = scene.endpointRadius,
                 center = scene.hop,
-                style = Stroke(width = scene.endpointStroke),
+                style = scene.endpointStrokeStyle,
             )
         }
     } else {
@@ -340,7 +371,7 @@ fun DrawScope.drawRouteMap(
                 color = casingColor,
                 radius = scene.endpointRadius + scene.casing,
                 center = scene.departure,
-                style = Stroke(width = scene.endpointStroke + 2f * scene.casing),
+                style = scene.endpointCasingStrokeStyle,
             )
             drawCircle(color = casingColor, radius = scene.endpointRadius + scene.casing, center = scene.destination)
         }
@@ -349,7 +380,7 @@ fun DrawScope.drawRouteMap(
                 color = routeColor,
                 radius = scene.endpointRadius,
                 center = scene.departure,
-                style = Stroke(width = scene.endpointStroke),
+                style = scene.endpointStrokeStyle,
             )
             drawCircle(color = routeColor, radius = scene.endpointRadius, center = scene.destination)
         }

@@ -245,13 +245,13 @@ object Silhouette {
         val keepGear = "keepgear" in source.extras
         var instances = 0
         require(source.models.isNotEmpty()) { "[${source.id}] names no model" }
-        fun load(path: String): Gltf {
+        fun load(path: String, poses: Map<String, Double>): Gltf {
             val file = File(simRoot, path)
             require(file.isFile) { "[${source.id}] model not found: $file" }
-            return Gltf.load(file, source.poses)
+            return Gltf.load(file, poses)
         }
-        val models = source.models.map(::load)
-        val merged = source.merges.map { load(it).mergedOnto(models.first(), source.grafts) }
+        val models = source.models.map { load(it, source.poses) }
+        val merged = source.merges.map { load(it, emptyMap()).mergedOnto(models.first(), source.grafts) }
         val all = (models + merged).flatMap { it.instances(source.restSkin) }
         val largest = all.maxOfOrNull { horizontalExtent(it) } ?: 0.0
         val considered = all.filter { instance ->

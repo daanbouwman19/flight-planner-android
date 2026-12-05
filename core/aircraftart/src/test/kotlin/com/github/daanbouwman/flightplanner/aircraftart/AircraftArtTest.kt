@@ -8,6 +8,7 @@ import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.Test
 
@@ -54,6 +55,22 @@ class AircraftArtTest {
     @Test
     fun `nothing known falls back to the last resort`() {
         AircraftArt.shapeFor(custom(icaoCode = "", category = "Spaceship")).id shouldBe AircraftShapes.LAST_RESORT
+    }
+
+    @Test
+    fun `lookups are locale-independent and case-insensitive for row keys`() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            AircraftArt.shapeFor(custom(icaoCode = "spit", category = "Unknown")).id shouldBe
+                AircraftShapes.icaoDefaults.getValue("SPIT")
+            AircraftArt.shapeFor(custom(icaoCode = "XXXX", category = "WIDE-BODY")).id shouldBe
+                AircraftShapes.categories.getValue("wide-body")
+            AircraftArt.shapeFor("fokker", "f.viib/3m", "FK27", "Vintage").id shouldBe
+                AircraftShapes.rows.getValue("Fokker|F.vIIb/3m")
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 
     @Test

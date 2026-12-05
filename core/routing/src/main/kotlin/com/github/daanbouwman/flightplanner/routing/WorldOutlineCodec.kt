@@ -77,6 +77,9 @@ object WorldOutlineCodec {
      *   made of noise.
      */
     fun decode(bytes: ByteArray): WorldOutline {
+        check(bytes.size >= HEADER_BYTES) {
+            "World outline blob is truncated (${bytes.size} bytes, need at least $HEADER_BYTES)"
+        }
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         check(buffer.int == MAGIC) { "Not a world outline blob" }
         val version = buffer.int
@@ -84,8 +87,9 @@ object WorldOutlineCodec {
         val rings = buffer.int
         val points = buffer.int
         check(rings >= 0 && points >= 0) { "World outline blob declares $rings rings, $points points" }
-        check(bytes.size == encodedSize(rings, points)) {
-            "World outline blob is ${bytes.size} bytes, expected ${encodedSize(rings, points)} " +
+        val expectedBytes = HEADER_BYTES.toLong() + (rings.toLong() + 1L) * 4L + points.toLong() * 4L
+        check(bytes.size.toLong() == expectedBytes) {
+            "World outline blob is ${bytes.size} bytes, expected $expectedBytes " +
                 "for $rings rings and $points points"
         }
 

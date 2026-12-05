@@ -15,7 +15,7 @@ import com.github.daanbouwman.flightplanner.routing.MapFrame
  *
  * The default is the phone's card exactly; [Card] names it.
  */
-class RouteMapStyle(
+data class RouteMapStyle(
     /**
      * How much of each span is kept clear around the route; see
      * [MapFrame.forRoute]. The phone's 12 % fits a rectangle; a round face needs
@@ -38,6 +38,15 @@ class RouteMapStyle(
      */
     val oceanGraticule: Boolean = true,
 ) {
+    init {
+        require(paddingFraction.isFinite() && paddingFraction > -0.5) {
+            "Padding fraction must be finite and > -0.5, was $paddingFraction"
+        }
+        require(outlineMargin.isFinite() && outlineMargin > -0.5) {
+            "Outline margin must be finite and > -0.5, was $outlineMargin"
+        }
+    }
+
     companion object {
         /**
          * The phone's route card, and everything that draws the same map: the
@@ -66,5 +75,11 @@ sealed interface RouteMapEndpoints {
      * surface states the direction some other way — the watch prints the two
      * codes with a chevron between them across the top of the face.
      */
-    data class Dots(val radiusDp: Float) : RouteMapEndpoints
+    data class Dots(val radiusDp: Float) : RouteMapEndpoints {
+        init {
+            require(radiusDp.isFinite() && radiusDp > 0f) {
+                "Dot radius must be finite and positive, was $radiusDp"
+            }
+        }
+    }
 }

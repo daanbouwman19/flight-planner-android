@@ -92,4 +92,22 @@ class RouteMapStyleTest {
         scene(leg).graticulePath.shouldNotBeNull()
         scene(leg, dots).graticulePath.shouldBeNull()
     }
+
+    @Test
+    fun `non-finite dimensions return null and non-finite top inset degrades safely`() {
+        routeMapScene(leg, WorldOutline.Empty, Float.NaN, height, density).shouldBeNull()
+        routeMapScene(leg, WorldOutline.Empty, width, Float.POSITIVE_INFINITY, density).shouldBeNull()
+        routeMapScene(leg, WorldOutline.Empty, width, height, density, topInsetPx = Float.NaN).shouldNotBeNull()
+    }
+
+    @Test
+    fun `a two-point arc places the hop marker at the midpoint between endpoints`() {
+        val twoPoint = GeoArc(
+            lats = doubleArrayOf(52.31, 51.96),
+            lons = doubleArrayOf(4.76, 4.44),
+        )
+        val built = scene(twoPoint)
+        built.hop.x shouldBe (built.departure.x + built.destination.x) / 2f
+        built.hop.y shouldBe (built.departure.y + built.destination.y) / 2f
+    }
 }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -52,8 +54,12 @@ fun AircraftSilhouette(
     modifier: Modifier = Modifier,
     color: Color = LocalContentColor.current,
 ) {
+    val latestColor by rememberUpdatedState(color)
     Box(
         modifier = modifier.drawWithCache {
+            if (size.minDimension <= 0f || shape.spanCm <= 0 || shape.lengthCm <= 0) {
+                return@drawWithCache onDrawBehind { }
+            }
             val path = silhouettePath(shape)
             val scale = min(size.width / shape.spanCm, size.height / shape.lengthCm)
             val left = (size.width - shape.spanCm * scale) / 2f
@@ -65,7 +71,7 @@ fun AircraftSilhouette(
                     translate(left, top)
                     scale(scale, scale, pivot = Offset.Zero)
                 }) {
-                    drawPath(path, color)
+                    drawPath(path, latestColor)
                 }
             }
         },
@@ -84,7 +90,7 @@ fun AircraftSilhouette(
  * ever scales the bitmap down then, which costs no sharpness.
  */
 fun renderSilhouetteMask(shape: AircraftShape, maxWidthPx: Int, maxHeightPx: Int): ImageBitmap? {
-    if (maxWidthPx <= 0 || maxHeightPx <= 0) return null
+    if (maxWidthPx <= 0 || maxHeightPx <= 0 || shape.spanCm <= 0 || shape.lengthCm <= 0) return null
     val scale = min(maxWidthPx.toFloat() / shape.spanCm, maxHeightPx.toFloat() / shape.lengthCm)
     val width = ceil(shape.spanCm * scale).toInt().coerceIn(1, maxWidthPx)
     val height = ceil(shape.lengthCm * scale).toInt().coerceIn(1, maxHeightPx)

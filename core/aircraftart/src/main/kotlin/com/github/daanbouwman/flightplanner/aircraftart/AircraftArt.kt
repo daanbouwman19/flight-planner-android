@@ -1,6 +1,7 @@
 package com.github.daanbouwman.flightplanner.aircraftart
 
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
+import java.util.Locale
 
 /**
  * Which outline an airframe is drawn with.
@@ -29,9 +30,11 @@ object AircraftArt {
         shapeFor(spec.manufacturer, spec.variant, spec.icaoCode, spec.category)
 
     fun shapeFor(manufacturer: String, variant: String, icaoCode: String, category: String): AircraftShape {
-        val id = AircraftShapes.rows[rowKey(manufacturer, variant)]
-            ?: AircraftShapes.icaoDefaults[icaoCode.trim().uppercase()]
-            ?: AircraftShapes.categories[category.trim().lowercase()]
+        val key = rowKey(manufacturer, variant)
+        val id = AircraftShapes.rows[key]
+            ?: rowsIgnoreCase[key.lowercase(Locale.ROOT)]
+            ?: AircraftShapes.icaoDefaults[icaoCode.trim().uppercase(Locale.ROOT)]
+            ?: AircraftShapes.categories[category.trim().lowercase(Locale.ROOT)]
             ?: AircraftShapes.LAST_RESORT
         return byId.getValue(id)
     }
@@ -43,6 +46,10 @@ object AircraftArt {
     val all: List<AircraftShape> get() = AircraftShapes.all
 
     private val byId: Map<String, AircraftShape> by lazy { AircraftShapes.all.associateBy { it.id } }
+
+    private val rowsIgnoreCase: Map<String, String> by lazy {
+        AircraftShapes.rows.mapKeys { (key, _) -> key.lowercase(Locale.ROOT) }
+    }
 
     internal fun rowKey(manufacturer: String, variant: String) = "${manufacturer.trim()}|${variant.trim()}"
 }

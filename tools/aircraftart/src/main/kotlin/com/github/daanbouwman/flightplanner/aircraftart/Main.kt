@@ -170,8 +170,14 @@ private fun build(opts: Options) {
     }
 
     if (opts.table != null) {
+        if (failures > 0) {
+            println("Skipping table write because $failures shape(s) failed.")
+            kotlin.system.exitProcess(1)
+        }
         KotlinTable.write(opts.table, sources, cached, seed)
         println("Table: ${opts.table.absolutePath}")
+    } else if (failures > 0) {
+        kotlin.system.exitProcess(1)
     }
 }
 

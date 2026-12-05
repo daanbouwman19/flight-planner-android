@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -53,6 +54,7 @@ class WatchRouteFeedViewModelTest {
         outline: suspend () -> WorldOutline = { WorldOutline.Empty },
         handoff: suspend (WatchRouteCard) -> HandoffResult = { HandoffResult.Sent },
         buildScene: (WatchRouteCard, WorldOutline, WatchFace) -> RouteMapScene? = { _, _, _ -> null },
+        random: Random = Random(42),
     ) = WatchRouteFeedViewModel(
         loadIndex = index,
         loadFleet = fleet,
@@ -60,6 +62,7 @@ class WatchRouteFeedViewModelTest {
         handoff = handoff,
         generatorDispatcher = dispatcher,
         buildScene = buildScene,
+        random = random,
     )
 
     @Test
@@ -327,5 +330,34 @@ class WatchRouteFeedViewModelTest {
         val count = builds.size
         model.scenes.scene(ready.routes[page], ready.outline, face)
         builds shouldHaveSize count
+    }
+
+    @Test
+    fun `invalid face dimensions are ignored`() = runTest(dispatcher) {
+        val (model, builds) = recorded()
+        model.onFaceMeasured(WatchFace(extentPx = 0, density = 2.125f))
+        model.onFaceMeasured(WatchFace(extentPx = 480, density = 0f))
+        model.onFaceMeasured(WatchFace(extentPx = 480, density = Float.NaN))
+        advanceUntilIdle()
+
+        builds shouldHaveSize 0
+    }
+
+    @Test
+    fun `settling at the last page triggers top-up and prefetches newly appended pages`() = runTest(dispatcher) {
+        val (model, builds) = recorded()
+        model.onFaceMeasured(face)
+        advanceUntilIdle()
+
+        val initialSize = model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().routes.size
+        val lastInitialPage = initialSize - 1
+        model.onPageSettled(lastInitialPage)
+        advanceUntilIdle()
+
+        val ready = model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>()
+        ready.routes shouldHaveSize initialSize + WatchRouteFeed.BATCH_SIZE
+        val builtKeys = builds.map { it.route }.toSet()
+        builtKeys.contains(ready.routes[initialSize].key()) shouldBe true
+        builtKeys.contains(ready.routes[initialSize + 1].key()) shouldBe true
     }
 }

@@ -164,16 +164,18 @@ class AircraftWidget : GlanceAppWidget() {
          * The seed fleet's own 787 and its figures — the picker should show an
          * airframe the fleet has, now that it draws that airframe's outline.
          */
-        internal val PREVIEW_STATE = AircraftState.Ready(
-            date = LocalDate.of(2026, 9, 16),
-            name = "Boeing 787-10 Dreamliner",
-            typeCode = "B78X",
-            flown = true,
-            rangeText = "6,430 NM",
-            runwayText = "10,597 ft",
-            airframeId = 0,
-            shape = AircraftArt.byId("b78x"),
-        )
+        internal val PREVIEW_STATE: AircraftState.Ready by lazy {
+            AircraftState.Ready(
+                date = LocalDate.of(2026, 9, 16),
+                name = "Boeing 787-10 Dreamliner",
+                typeCode = "B78X",
+                flown = true,
+                rangeText = "6,430 NM",
+                runwayText = "10,597 ft",
+                airframeId = 0,
+                shape = AircraftArt.byId("b78x"),
+            )
+        }
     }
 }
 

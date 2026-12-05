@@ -1,6 +1,5 @@
 package com.github.daanbouwman.flightplanner.wear.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,13 +20,16 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -89,10 +92,17 @@ internal fun RouteFeedScreen(
     onFaceMeasured: (WatchFace) -> Unit = {},
 ) {
     val density = LocalDensity.current.density
+    val latestOnFaceMeasured by rememberUpdatedState(onFaceMeasured)
+    var extentPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(extentPx, density) {
+        if (extentPx > 0) {
+            latestOnFaceMeasured(WatchFace(extentPx = extentPx, density = density))
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onSizeChanged { size -> onFaceMeasured(WatchFace(extentPx = minOf(size.width, size.height), density = density)) },
+            .onSizeChanged { size -> extentPx = minOf(size.width, size.height) },
     ) {
         when (state) {
             WatchRouteFeedState.Loading -> CentredMessage(stringResource(R.string.route_loading))
@@ -151,7 +161,7 @@ private fun RoutePager(
     VerticalPager(
         state = pager,
         modifier = Modifier.fillMaxSize(),
-        key = { page -> routes[page].key() },
+        key = { page -> "$page:${routes[page].key()}" },
         flingBehavior = PagerScaffoldDefaults.snapWithSpringFlingBehavior(pager),
         rotaryScrollableBehavior = RotaryScrollableDefaults.snapBehavior(pager),
     ) { page ->
@@ -334,32 +344,41 @@ private fun IcaoCode(code: String, modifier: Modifier = Modifier) {
  */
 @Composable
 private fun RouteArrow(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val stroke = Stroke(
-            width = ARROW_STROKE_DP.dp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round,
-        )
-        val midY = size.height / 2f
-        val head = size.width - stroke.width / 2f
-        drawLine(
-            color = color,
-            start = Offset(stroke.width / 2f, midY),
-            end = Offset(head, midY),
-            strokeWidth = stroke.width,
-            cap = StrokeCap.Round,
-        )
-        val barb = size.height * ARROW_BARB_FRACTION
-        drawPath(
-            path = Path().apply {
+    val latestColor by rememberUpdatedState(color)
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val stroke = Stroke(
+                width = ARROW_STROKE_DP.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
+            val midY = size.height / 2f
+            val head = size.width - stroke.width / 2f
+            val start = Offset(stroke.width / 2f, midY)
+            val end = Offset(head, midY)
+            val barb = size.height * ARROW_BARB_FRACTION
+            val chevron = Path().apply {
                 moveTo(head - barb, midY - barb)
                 lineTo(head, midY)
                 lineTo(head - barb, midY + barb)
-            },
-            color = color,
-            style = stroke,
-        )
-    }
+            }
+            onDrawBehind {
+                val ink = latestColor
+                drawLine(
+                    color = ink,
+                    start = start,
+                    end = end,
+                    strokeWidth = stroke.width,
+                    cap = StrokeCap.Round,
+                )
+                drawPath(
+                    path = chevron,
+                    color = ink,
+                    style = stroke,
+                )
+            }
+        },
+    )
 }
 
 /**

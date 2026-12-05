@@ -74,14 +74,16 @@ gets it. It is never committed.
 | `:core:database` | Android library | Room databases, DAOs, asset bootstrap |
 | `:core:network` | Android library | METAR client, tile HTTP client |
 | `:core:handoff` | pure JVM | What the two apps agree on: the route URI the watch writes, the theme the phone publishes |
+| `:core:aircraftart` | pure JVM | Generated top-down aircraft outlines (`AircraftShapes.kt`) and lookup rules (`AircraftArt`) |
 | `:core:mapscene` | Android library | The route map as geometry and draw calls, shared by both apps — Compose graphics, no Material |
 | `:core:designsystem` | Android library | Theme, semantic colours, shared components |
 | `:feature:globe` | Android library | Filament-based 3D globe |
 | `:macrobenchmark` | test-only | Cold start and scroll benchmarks, on the `benchmarkRelease` variant |
 | `:tools:airportdb` | pure JVM, not shipped | CSV → SQLite ETL for the bundled airport database |
 | `:tools:worldmap` | pure JVM, not shipped | GeoJSON → binary ETL for the bundled world outline |
+| `:tools:aircraftart` | pure JVM, not shipped | Simulator glTF → SVG outline generator for `:core:aircraftart` |
 
-`:core:model`, `:core:routing` and `:core:handoff` have no Android dependency on purpose: their
+`:core:model`, `:core:routing`, `:core:handoff` and `:core:aircraftart` have no Android dependency on purpose: their
 tests run on a plain JVM in milliseconds, no `Context` can leak into the domain layer, and both
 APKs can depend on them.
 

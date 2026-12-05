@@ -21,12 +21,17 @@ import java.util.concurrent.ConcurrentHashMap
  * Public because `:core:designsystem`'s `AircraftSilhouette` draws the same
  * cached path the route map places.
  */
-fun silhouettePath(shape: AircraftShape): Path = SilhouettePaths.computeIfAbsent(shape.id) {
+fun silhouettePath(shape: AircraftShape): Path = SilhouettePaths.computeIfAbsent(PathKey(shape.id, shape.pathData)) {
     PathParser().parsePathString(shape.pathData).toPath().apply {
         // The generator's contract (see AircraftShape): rings are filled
         // even-odd, so a hole is a hole whichever way it winds.
         fillType = PathFillType.EvenOdd
+        // Populate SkPathRef's lazy bounds cache while still confined to this
+        // thread, before publishing the Path for concurrent draws.
+        getBounds()
     }
 }
 
-private val SilhouettePaths = ConcurrentHashMap<String, Path>()
+private data class PathKey(val id: String, val pathData: String)
+
+private val SilhouettePaths = ConcurrentHashMap<PathKey, Path>()

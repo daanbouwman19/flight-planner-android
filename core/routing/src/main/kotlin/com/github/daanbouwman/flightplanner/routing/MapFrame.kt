@@ -42,8 +42,11 @@ class MapFrame(
     val spanLat: Double,
 ) {
     init {
-        require(spanLon > 0.0 && spanLat > 0.0) {
-            "Frame spans must be positive, were $spanLon by $spanLat"
+        require(centreLon.isFinite() && centreLat.isFinite()) {
+            "Frame centre must be finite, was ($centreLon, $centreLat)"
+        }
+        require(spanLon.isFinite() && spanLat.isFinite() && spanLon > 0.0 && spanLat > 0.0) {
+            "Frame spans must be finite and positive, were $spanLon by $spanLat"
         }
     }
 
@@ -387,7 +390,7 @@ class MapFrame(
             paddingFraction: Double = PADDING_FRACTION,
             topInsetFraction: Double = 0.0,
         ): MapFrame {
-            require(topInsetFraction >= 0.0 && topInsetFraction < 1.0) {
+            require(topInsetFraction.isFinite() && topInsetFraction >= 0.0 && topInsetFraction < 1.0) {
                 "Top inset must leave some of the canvas for the route, was $topInsetFraction"
             }
             if (topInsetFraction == 0.0) return fitted(lats, lons, aspect, minSpanDegrees, paddingFraction)
@@ -416,7 +419,13 @@ class MapFrame(
             require(lats.isNotEmpty() && lats.size == lons.size) {
                 "Need at least one point and matching arrays, got ${lats.size} and ${lons.size}"
             }
-            require(aspect > 0.0) { "Canvas aspect must be positive, was $aspect" }
+            require(aspect.isFinite() && aspect > 0.0) { "Canvas aspect must be finite and positive, was $aspect" }
+            require(minSpanDegrees.isFinite() && minSpanDegrees > 0.0) {
+                "Minimum span must be finite and positive, was $minSpanDegrees"
+            }
+            require(paddingFraction.isFinite() && paddingFraction > -0.5) {
+                "Padding fraction must be finite and > -0.5, was $paddingFraction"
+            }
 
             var minLat = lats[0]
             var maxLat = lats[0]

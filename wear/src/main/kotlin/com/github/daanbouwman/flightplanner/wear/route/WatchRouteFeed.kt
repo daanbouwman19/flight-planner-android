@@ -10,6 +10,7 @@ import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 /**
  * An endless supply of routes to swipe through.
@@ -37,13 +38,15 @@ class WatchRouteFeed internal constructor(
     private val fleet: List<AircraftSpec>,
     private val dispatcher: CoroutineDispatcher,
     private val word: (GeneratedRoute, AirportIndex) -> WatchRouteCard,
+    private val random: Random = Random.Default,
 ) {
 
     constructor(
         index: AirportIndex,
         fleet: List<AircraftSpec>,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    ) : this(index, fleet, dispatcher, GeneratedRoute::toCard)
+        random: Random = Random.Default,
+    ) : this(index, fleet, dispatcher, GeneratedRoute::toCard, random)
 
     private val generator = RouteGenerator(index, dispatcher = dispatcher)
 
@@ -73,6 +76,7 @@ class WatchRouteFeed internal constructor(
                 amount = BATCH_SIZE,
                 icaoOnly = true,
             ),
+            random = random,
         ).map { word(it, index) }
     }
 

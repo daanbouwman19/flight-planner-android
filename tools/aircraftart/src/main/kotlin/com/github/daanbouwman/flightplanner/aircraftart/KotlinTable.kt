@@ -2,6 +2,7 @@ package com.github.daanbouwman.flightplanner.aircraftart
 
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import java.io.File
+import java.util.Locale
 
 /**
  * Writes `AircraftShapes.kt`, the table `:core:aircraftart` compiles.
@@ -17,7 +18,11 @@ object KotlinTable {
     const val LAST_RESORT = "generic_piston_single"
 
     fun write(file: File, sources: List<ShapeSource>, shapes: Map<String, CachedShape>, seed: List<AircraftSpec>) {
-        val built = sources.filter { it.id in shapes }
+        val missing = sources.filter { it.id !in shapes }.map { it.id }
+        require(missing.isEmpty()) {
+            "Refusing to write incomplete AircraftShapes.kt; missing ${missing.size} shape(s): ${missing.take(5).joinToString()}"
+        }
+        val built = sources
         require(built.any { it.id == LAST_RESORT }) { "The last-resort outline [$LAST_RESORT] has not been built" }
 
         val shapeOfRow = HashMap<RowKey, String>()
@@ -28,14 +33,14 @@ object KotlinTable {
         }
         val icaoDefaults = LinkedHashMap<String, String>()
         for (spec in seed) {
-            val code = spec.icaoCode.trim().uppercase()
+            val code = spec.icaoCode.trim().uppercase(Locale.ROOT)
             if (code in NOT_A_TYPE) continue
             val id = shapeOfRow[RowKey(spec.manufacturer, spec.variant)] ?: continue
             icaoDefaults.putIfAbsent(code, id)
         }
         val categories = LinkedHashMap<String, String>()
         for (source in built) for (category in source.fallbackFor) {
-            val key = category.trim().lowercase()
+            val key = category.trim().lowercase(Locale.ROOT)
             require(categories.put(key, source.id) == null) { "Category '$category' falls back to two outlines" }
         }
 

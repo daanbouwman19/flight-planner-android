@@ -95,6 +95,7 @@ class WatchSceneCacheTest {
                 cache.get(card("EGLL"), outline, face)
                 builds.get() shouldBe 1
             } finally {
+                release.countDown()
                 pool.shutdownNow()
             }
         }
@@ -214,5 +215,36 @@ class WatchSceneCacheTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `a throwing build releases its claim so a later prefetch retries`() {
+        val attempts = AtomicInteger()
+        val flaky = WatchSceneCache<String> { route, _, _ ->
+            if (attempts.incrementAndGet() == 1) error("boom")
+            route.key()
+        }
+        runCatching { flaky.prefetch(card("EGLL"), outline, face) }.isFailure shouldBe true
+
+        flaky.prefetch(card("EGLL"), outline, face)
+        attempts.get() shouldBe 2
+        flaky.get(card("EGLL"), outline, face) shouldBe "EHAM>EGLL@A320"
+        attempts.get() shouldBe 2
+    }
+
+    @Test
+    fun `a prefetch hit refreshes LRU recency`() {
+        cache.get(card("EGLL"), outline, face)
+        cache.get(card("EDDF"), outline, face)
+        cache.get(card("LFPG"), outline, face)
+        // Prefetch hit on the oldest entry refreshes it, so EDDF is evicted instead.
+        cache.prefetch(card("EGLL"), outline, face)
+        cache.get(card("EKCH"), outline, face)
+        builds.get() shouldBe 4
+
+        cache.get(card("EGLL"), outline, face)
+        builds.get() shouldBe 4
+        cache.get(card("EDDF"), outline, face)
+        builds.get() shouldBe 5
     }
 }
