@@ -540,33 +540,24 @@ class PlanViewModelTest {
     }
 
     @Test
-    fun `the list stops growing at the cap and says so, until a refresh`() = planTest { model ->
+    fun `load more keeps growing past six batches, until a refresh`() = planTest { model ->
         val batch = model.uiState.value.routes.size
 
-        // Up to the cap, every request is honoured.
-        while (model.uiState.value.routes.size + batch <= MAX_ROUTE_ROWS) {
+        // Well past the old 6-batch / 300-row cap, every append is honoured and
+        // the status stays Ready.
+        repeat(10) { append ->
             model.loadMore()
             advanceUntilIdle()
-            model.uiState.value.status shouldBe if (model.uiState.value.routes.size >= MAX_ROUTE_ROWS) {
-                PlanStatus.EndReached
-            } else {
-                PlanStatus.Ready
-            }
+            val grown = model.uiState.value
+            grown.status shouldBe PlanStatus.Ready
+            grown.routes shouldHaveSize batch * (append + 2)
+            grown.isEmptyResult shouldBe false
         }
-        val capped = model.uiState.value
-        capped.status shouldBe PlanStatus.EndReached
-        capped.routes shouldHaveSize MAX_ROUTE_ROWS
-        // Not an empty result: the predicate the "nothing in range" state
-        // hangs off must not fire for a full list that merely stopped.
-        capped.isEmptyResult shouldBe false
 
-        // Past it, a request is declined rather than queued.
-        model.loadMore()
-        advanceUntilIdle()
-        model.uiState.value.routes shouldHaveSize MAX_ROUTE_ROWS
-        model.uiState.value.status shouldBe PlanStatus.EndReached
+        val allRoutes = model.uiState.value.routes
+        allRoutes.map { it.id }.distinct().size shouldBe allRoutes.size
 
-        // A refresh is a new list, and the cap starts over with it.
+        // A refresh starts a new list from a single batch.
         model.generate()
         advanceUntilIdle()
         model.uiState.value.status shouldBe PlanStatus.Ready
