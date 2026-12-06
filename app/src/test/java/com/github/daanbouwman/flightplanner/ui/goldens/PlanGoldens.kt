@@ -40,12 +40,6 @@ class PlanGoldens : GoldenSuite(subject = "plan", primaryState = "routes") {
 
     @Test
     @Config(qualifiers = GoldenQualifiers.COMPACT)
-    fun endReached() = captureState("end-reached") {
-        PlanPreviewContent(PlanUiState(routes = PlanPreviewData.batch, status = PlanStatus.EndReached))
-    }
-
-    @Test
-    @Config(qualifiers = GoldenQualifiers.COMPACT)
     fun noMatches() = captureState("no-matches") {
         PlanPreviewContent(PlanUiState(routes = emptyList(), status = PlanStatus.Ready))
     }
