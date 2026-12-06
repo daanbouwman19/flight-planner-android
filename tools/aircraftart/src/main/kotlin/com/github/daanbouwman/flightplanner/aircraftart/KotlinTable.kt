@@ -102,14 +102,18 @@ object KotlinTable {
             appendLine("    )")
             appendLine("}")
         }
-        file.parentFile?.mkdirs()
+        val parent = (file.parentFile ?: File(".")).also { it.mkdirs() }
         val target = file.toPath()
-        val temp = File(file.parentFile ?: File("."), "${file.name}.tmp").toPath()
-        temp.toFile().writeText(text)
+        val temp = Files.createTempFile(parent.toPath(), "${file.name}.", ".tmp")
         try {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+            temp.toFile().writeText(text)
+            try {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temp)
         }
     }
 

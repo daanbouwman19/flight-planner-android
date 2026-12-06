@@ -31,12 +31,16 @@ class CachedShape(val id: String, val spanCm: Int, val lengthCm: Int, val points
             put("id", id); put("spanCm", spanCm); put("lengthCm", lengthCm); put("points", points); put("path", path)
         }
         val target = File(dir, "$id.json").toPath()
-        val temp = File(dir, "$id.json.tmp").toPath()
-        temp.toFile().writeText(json.toString())
+        val temp = Files.createTempFile(dir.toPath(), "$id.", ".tmp")
         try {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+            temp.toFile().writeText(json.toString())
+            try {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temp)
         }
     }
 
