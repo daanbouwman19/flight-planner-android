@@ -77,15 +77,15 @@ low-chroma and the clouds are shaped.
 | Question | Decision |
 | --- | --- |
 | Scene structure | **Sky Profile** — a vertical atmospheric cross-section, altitude as the Y axis, not a naturalistic sky |
-| Ground | A derived ground surface *in the scene*: wet, snow, frost, dry, with fog lying on it |
-| Windsock | **Draggable** — grab and swing it, resistance from wind strength, springs back to the true direction |
+| Ground | A derived ground surface *in the scene*: textured wet sheen, depth-scaled drifted snow cap, crystalline frost rim, glazed icy streaks, grained dry earth, or hatch when unreported, with fog lying on it |
+| Windsock | **Draggable** — grab and swing it, resistance from wind strength, springs back to the true direction; pulses extension and flutter sway when gusting |
 | Scale | **Hero** — ~168 dp on route detail (two, one per end), ~220 dp on airport detail |
 | Route-card glyph | **Removed entirely** — the VFR/MVFR/IFR/LIFR chip alone carries category at list scale |
 | Sun & moon | **Real geometry** — true solar position, real moon phase, both drawn when both are up |
 | Delivery | **Data first, then a look** — an explicit stop-and-look gate after the static scene |
 | Palette | **Low chroma, hues from each scheme's own surface family.** The scene sits inside the app's palette, not beside it |
 | Cloud form | **Flat base, lobed top**, the lumpiness *being* the density — puffs for FEW, a textured slab for OVC |
-| Motion | **Wind-driven only.** Decks drift at a rate from the reported speed, faster higher up; the sock flutters. Off entirely under reduce-motion |
+| Motion | **Wind-driven only.** Decks cross an integer number of frame widths per cycle (`driftCrossingCount`) for seamless restarts and surge with reported gusts (`gustSurgeFactor`/`gustOffsetFraction`); the windsock pulses between sustained and gust speeds (`gustSockLift`); off entirely under reduce-motion |
 | Crosswind | **On the runway map**, not the sky scene: a plan-view sock, the favoured end highlighted, `SurfaceWind` doing the trigonometry |
 | Wind arrow | **Removed.** The sock carries direction; an arrow across the diagram was clutter over the runways it was to be compared against |
 | Runway idents | Pushed clear of the ray tips, and the **preferred end's ident bold in the sock's orange** |

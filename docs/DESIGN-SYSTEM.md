@@ -530,7 +530,10 @@ Notes that are easy to get wrong:
   *variable* and *steady* are three different facts — a `VRB` group is a real
   speed with no usable direction, and a 0 kt report is the station saying the air
   is still — and no combination of a nullable direction and a nullable speed
-  expresses that without the call site remembering which pairing means what.
+  expresses that without the call site remembering which pairing means what. When
+  `gustKt` exceeds `speedKt`, `gustSockLift` pulses the cone extension between steady and
+  gust peak while `gustFlutterAmplitudeDeg` widens the sway envelope; reduce-motion pins
+  both at steady calm rest.
 - **`StatSummaryStrip` is not `ValueChip` stretched.** A chip is a small
   label-left/value-right unit sized to sit over a route card's map; a summary
   strip wants the opposite grammar — a few large centred figures under their

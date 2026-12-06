@@ -3,6 +3,7 @@ package com.github.daanbouwman.flightplanner.core.designsystem.components
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import com.github.daanbouwman.flightplanner.routing.SurfaceWind
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -203,3 +204,32 @@ private const val SockDragMinimumDegrees = 0.08f
 
 /** How far either side of the truth the sock may be swung. */
 internal const val SockDragLimitDeg = 120f
+
+/**
+ * Effective sock lift when surface wind [speedKt] gusts to [gustKt] across pulse [pulse01] in `0f..1f`.
+ * Without an active gust strictly above [speedKt], returns the steady [SurfaceWind.sockLift].
+ */
+internal fun gustSockLift(speedKt: Int, gustKt: Int?, pulse01: Float): Float {
+    val steady = SurfaceWind.sockLift(speedKt)
+    if (gustKt == null || gustKt <= speedKt) return steady
+    val peak = SurfaceWind.sockLift(gustKt)
+    val t = pulse01.coerceIn(0f, 1f)
+    return steady + (peak - steady) * t
+}
+
+/**
+ * Peak angular flutter sway around the windsock bearing, widened proportionally during gusts.
+ */
+internal fun gustFlutterAmplitudeDeg(speedKt: Int, gustKt: Int?, variable: Boolean): Float {
+    val base = if (variable) BaseVariableFlutterDeg else BaseSteadyFlutterDeg
+    if (gustKt == null || gustKt <= speedKt) return base
+    val boost = ((gustKt - speedKt).toFloat() / MaxGustSpreadKt).coerceIn(0f, 1f)
+    return if (variable) base + boost * ExtraVariableGustDeg else base + boost * ExtraSteadyGustDeg
+}
+
+internal const val GustPulseMillis: Int = 2_400
+private const val MaxGustSpreadKt = 20f
+private const val BaseSteadyFlutterDeg = 4.5f
+private const val BaseVariableFlutterDeg = 55f
+private const val ExtraSteadyGustDeg = 4.5f
+private const val ExtraVariableGustDeg = 15f

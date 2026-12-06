@@ -55,7 +55,9 @@ import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.model.SkyCover
 import com.github.daanbouwman.flightplanner.model.WeatherDescriptor
 import com.github.daanbouwman.flightplanner.routing.CelestialState
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 
 /**
  * Which sky the scene is painted in.
@@ -226,10 +228,20 @@ fun SkyProfile(
     // where reading it in the draw scope costs a redraw and nothing else.
     val reduceMotion = LocalReduceMotion.current
     val driftDirection = remember(metar) { sectionDrift(metar?.windDirectionDeg) }
-    val driftPeriod = if (airKnown && decks.isNotEmpty() && driftDirection != 0f) {
-        driftPeriodMillis(metar?.windSpeedKt ?: 0)
+    val driftSign = when {
+        driftDirection > 0f -> 1f
+        driftDirection < 0f -> -1f
+        else -> 0f
+    }
+    val driftPeriod = if (airKnown && decks.isNotEmpty() && driftSign != 0f) {
+        effectiveDriftPeriodMillis(metar?.windSpeedKt ?: 0, driftDirection)
     } else {
         0
+    }
+    val gustSurge = if (airKnown && decks.isNotEmpty() && driftSign != 0f) {
+        gustSurgeFactor(metar?.windSpeedKt, metar?.windGustKt)
+    } else {
+        0f
     }
     val driftPhase: State<Float> = if (reduceMotion || driftPeriod == 0) {
         // Off entirely, not merely slower. A calm field and a reduce-motion device
@@ -242,12 +254,25 @@ fun SkyProfile(
             animationSpec = infiniteRepeatable(
                 // Linear and restarting, because this is translation rather than a
                 // gesture response: a spring would make the air surge and ease, and
-                // wind does not. The restart is seamless because each deck is drawn
-                // twice, one frame width apart — see the draw block.
+                // wind does not. The restart is seamless because each deck crosses an
+                // integer number of frame widths per cycle (`DeckShape.crossings`).
                 animation = tween(durationMillis = driftPeriod, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "drift",
+        )
+    }
+    val gustPhase: State<Float> = if (reduceMotion || gustSurge <= 0f) {
+        remember { mutableFloatStateOf(0f) }
+    } else {
+        rememberInfiniteTransition(label = "skyProfileGust").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = GustPeriodMillis, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "gust",
         )
     }
 
@@ -396,12 +421,12 @@ fun SkyProfile(
                     )
                 }
                 val precipSlant = precipForm?.let {
-                    fallDriftFraction(metar?.windDirectionDeg, metar?.windSpeedKt, it)
+                    fallDriftFraction(metar.windDirectionDeg, metar.windSpeedKt, it)
                 } ?: 0f
                 val precipCount = if (precipForm == null) {
                     0
                 } else {
-                    precipitationCount(precipitationIntensity(metar!!.presentWeather), precipForm)
+                    precipitationCount(precipitationIntensity(metar.presentWeather), precipForm)
                 }
 
                 // The deck silhouettes, built here rather than in the draw block:
@@ -414,6 +439,7 @@ fun SkyProfile(
                         val baseY = yOf(fractions[index])
                         val thickness = thicknesses[index] * airHeight
                         val opacity = deckOpacity(deck.cover)
+                        val crossings = driftCrossingCount(fractions[index])
                         deckSpans(deck).mapIndexed { runIndex, span ->
                             val left = span.start * size.width
                             val right = span.end * size.width
@@ -425,7 +451,7 @@ fun SkyProfile(
                                 baseStart = Offset(left + inset, baseY),
                                 baseEnd = Offset(right - inset, baseY),
                                 opacity = opacity,
-                                drift = driftFactor(fractions[index]),
+                                crossings = crossings,
                             )
                         }
                     }
@@ -454,6 +480,16 @@ fun SkyProfile(
                         }
                     }
                 }
+
+                // Ground surface details cached in the build phase so each animated draw pass
+                // allocates zero Paths while still differentiating every reported surface.
+                val groundGeometry = buildGroundGeometry(
+                    condition = ground,
+                    width = size.width,
+                    airBottom = airBottom,
+                    groundHeight = groundHeight,
+                    density = this,
+                )
 
                 onDrawBehind {
                     // The band, read here so the polarity spring behind it invalidates
@@ -489,6 +525,7 @@ fun SkyProfile(
                     clipRect(left = 0f, right = size.width, bottom = airBottom) {
                         val period = size.width
                         val driftProgress = driftPhase.value
+                        val gustOffset = gustOffsetFraction(gustPhase.value, gustSurge)
                         deckShapes.forEach { shape ->
                             val body = band.cloudBody.copy(alpha = shape.opacity)
                             val brush = Brush.verticalGradient(
@@ -502,13 +539,11 @@ fun SkyProfile(
                                 endY = shape.baseY,
                             )
                             // Along the wind's own component in the section plane,
-                            // not a fixed left-to-right. A westerly pushes the
-                            // decks east, an easterly west, and a northerly barely
-                            // at all — because a wind along the section's line of
-                            // sight has nothing to contribute to it. Wrapped into
-                            // 0..period so the two drawn copies below cover the
-                            // frame whichever way it is going.
-                            val travel = driftProgress * driftDirection * shape.drift
+                            // not a fixed left-to-right. Each deck completes a whole
+                            // number of crossings per master cycle and gust surge
+                            // vanishes at phase 0 and 1, so wrapping at cycle end
+                            // is seamless with zero snap.
+                            val travel = (driftProgress * shape.crossings + gustOffset) * driftSign
                             val offset = ((travel % 1f) + 1f) % 1f * period
                             // Twice, one period apart: what leaves the right edge is
                             // already re-entering on the left, so the restart at the
@@ -752,16 +787,107 @@ fun SkyProfile(
                         size = Size(size.width, groundHeight),
                     )
                     if (groundColor != null) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to groundColor,
-                                1f to groundColor.copy(alpha = 0f),
-                                startY = airBottom,
-                                endY = airBottom + groundHeight * SurfaceFraction,
-                            ),
-                            topLeft = Offset(0f, airBottom),
-                            size = Size(size.width, groundHeight * SurfaceFraction),
-                        )
+                        clipRect(left = 0f, top = airBottom, right = size.width, bottom = size.height) {
+                            when (ground) {
+                                is GroundCondition.Snow -> {
+                                    groundGeometry.fillPath?.let { snowPath ->
+                                        drawPath(
+                                            path = snowPath,
+                                            brush = Brush.verticalGradient(
+                                                0f to groundColor,
+                                                1f to groundColor.copy(alpha = SnowUnderFadeAlpha),
+                                                startY = airBottom,
+                                                endY = airBottom + groundGeometry.glazeDepthPx,
+                                            ),
+                                        )
+                                    }
+                                }
+                                GroundCondition.Frost -> {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to groundColor,
+                                            1f to groundColor.copy(alpha = 0f),
+                                            startY = airBottom,
+                                            endY = airBottom + groundHeight * SurfaceFraction,
+                                        ),
+                                        topLeft = Offset(0f, airBottom),
+                                        size = Size(size.width, groundHeight * SurfaceFraction),
+                                    )
+                                    drawRect(
+                                        color = groundColor.copy(alpha = FrostCrustAlpha),
+                                        topLeft = Offset(0f, airBottom),
+                                        size = Size(size.width, groundGeometry.glazeDepthPx),
+                                    )
+                                    groundGeometry.accentPath?.let { frostTicks ->
+                                        drawPath(
+                                            path = frostTicks,
+                                            color = groundColor.copy(alpha = FrostCrystalAlpha),
+                                            style = Stroke(width = hairline, cap = StrokeCap.Round),
+                                        )
+                                    }
+                                }
+                                GroundCondition.Icy -> {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to groundColor.copy(alpha = IcyTopAlpha),
+                                            1f to groundColor.copy(alpha = IcyBottomAlpha),
+                                            startY = airBottom,
+                                            endY = airBottom + groundGeometry.glazeDepthPx,
+                                        ),
+                                        topLeft = Offset(0f, airBottom),
+                                        size = Size(size.width, groundGeometry.glazeDepthPx),
+                                    )
+                                    groundGeometry.accentPath?.let { glazeStreaks ->
+                                        drawPath(
+                                            path = glazeStreaks,
+                                            color = lerp(groundColor, band.cloudEdge, 0.40f)
+                                                .copy(alpha = IcyStreakAlpha),
+                                            style = Stroke(width = hairline, cap = StrokeCap.Round),
+                                        )
+                                    }
+                                }
+                                GroundCondition.Wet -> {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to groundColor,
+                                            1f to groundColor.copy(alpha = 0f),
+                                            startY = airBottom,
+                                            endY = airBottom + groundHeight * SurfaceFraction,
+                                        ),
+                                        topLeft = Offset(0f, airBottom),
+                                        size = Size(size.width, groundHeight * SurfaceFraction),
+                                    )
+                                    groundGeometry.accentPath?.let { sheen ->
+                                        drawPath(
+                                            path = sheen,
+                                            color = lerp(groundColor, band.cloudEdge, 0.30f)
+                                                .copy(alpha = WetSheenAlpha),
+                                            style = Stroke(width = hairline, cap = StrokeCap.Round),
+                                        )
+                                    }
+                                }
+                                GroundCondition.Dry -> {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to groundColor,
+                                            1f to groundColor.copy(alpha = 0f),
+                                            startY = airBottom,
+                                            endY = airBottom + groundHeight * SurfaceFraction,
+                                        ),
+                                        topLeft = Offset(0f, airBottom),
+                                        size = Size(size.width, groundHeight * SurfaceFraction),
+                                    )
+                                    groundGeometry.accentPath?.let { grain ->
+                                        drawPath(
+                                            path = grain,
+                                            color = colors.ground.subsurface.copy(alpha = DryGrainAlpha),
+                                            style = Stroke(width = hairline, cap = StrokeCap.Round),
+                                        )
+                                    }
+                                }
+                                GroundCondition.Unknown -> Unit
+                            }
+                        }
                     } else {
                         clipRect(top = airBottom, right = size.width, bottom = size.height) {
                             drawPath(hatch, color = axisColor.copy(alpha = HatchAlpha), style = Stroke(hatchStroke))
@@ -858,9 +984,122 @@ private class DeckShape(
     val baseStart: Offset,
     val baseEnd: Offset,
     val opacity: Float,
-    /** How much of the frame this deck crosses per drift cycle. See `driftFactor`. */
-    val drift: Float,
+    /** Whole crossings of the frame per drift cycle. See `driftCrossingCount`. */
+    val crossings: Int,
 )
+
+private class GroundGeometry(
+    val fillPath: Path? = null,
+    val accentPath: Path? = null,
+    val glazeDepthPx: Float = 0f,
+)
+
+private fun buildGroundGeometry(
+    condition: GroundCondition,
+    width: Float,
+    airBottom: Float,
+    groundHeight: Float,
+    density: androidx.compose.ui.unit.Density,
+): GroundGeometry {
+    if (width <= 0f || groundHeight <= 0f) return GroundGeometry()
+    return with(density) {
+        when (condition) {
+            GroundCondition.Unknown -> GroundGeometry()
+            GroundCondition.Dry -> {
+                val path = Path()
+                val step = DryGrainStepDp.dp.toPx()
+                val tickHeight = (groundHeight * 0.22f).coerceAtMost(3.dp.toPx())
+                var x = step * 0.5f
+                var index = 0
+                while (x < width) {
+                    val yTop = airBottom + groundHeight * (0.18f + (index % 3) * 0.14f)
+                    val slant = if (index % 2 == 0) 0.8.dp.toPx() else -0.8.dp.toPx()
+                    path.moveTo(x, yTop)
+                    path.lineTo(x + slant, yTop + tickHeight)
+                    x += step
+                    index++
+                }
+                GroundGeometry(accentPath = path)
+            }
+            GroundCondition.Wet -> {
+                val path = Path()
+                val bands = floatArrayOf(0.20f, 0.36f, 0.26f)
+                val segments = 3
+                val span = width / segments
+                for (i in 0 until segments) {
+                    val startX = i * span + span * 0.14f
+                    val endX = (i + 1) * span - span * 0.18f
+                    val y = airBottom + groundHeight * bands[i % bands.size]
+                    path.moveTo(startX, y)
+                    path.lineTo(endX, y)
+                }
+                GroundGeometry(accentPath = path)
+            }
+            is GroundCondition.Snow -> {
+                val cap = groundHeight * snowCapFraction(condition.depthInches)
+                val driftAmplitude = (groundHeight * 0.08f).coerceAtMost(cap * 0.35f)
+                val step = SnowSampleStepDp.dp.toPx().coerceAtLeast(4f)
+                val fill = Path().apply {
+                    moveTo(0f, airBottom)
+                    lineTo(width, airBottom)
+                    var x = width
+                    while (x > 0f) {
+                        val phase = (x / width) * 2.0 * PI * 2.5
+                        val y = airBottom + cap + cos(phase).toFloat() * driftAmplitude
+                        lineTo(x, y)
+                        x -= step
+                    }
+                    lineTo(0f, airBottom + cap + driftAmplitude)
+                    close()
+                }
+                GroundGeometry(fillPath = fill, glazeDepthPx = cap + driftAmplitude)
+            }
+            GroundCondition.Frost -> {
+                val path = Path()
+                val step = FrostSpikeStepDp.dp.toPx()
+                val spike = (groundHeight * 0.18f).coerceAtMost(3.dp.toPx())
+                var x = step * 0.5f
+                var index = 0
+                while (x < width) {
+                    val reach = if (index % 2 == 0) spike else spike * 0.65f
+                    path.moveTo(x, airBottom)
+                    path.lineTo(x + reach * 0.45f, airBottom + reach)
+                    path.moveTo(x, airBottom)
+                    path.lineTo(x - reach * 0.35f, airBottom + reach * 0.8f)
+                    x += step
+                    index++
+                }
+                GroundGeometry(accentPath = path, glazeDepthPx = groundHeight * 0.22f)
+            }
+            GroundCondition.Icy -> {
+                val path = Path()
+                val glazeDepth = groundHeight * 0.34f
+                val step = IcyStreakStepDp.dp.toPx()
+                val streakDx = glazeDepth * 0.7f
+                var x = step * 0.4f
+                while (x < width) {
+                    path.moveTo(x, airBottom + glazeDepth * 0.14f)
+                    path.lineTo((x - streakDx).coerceAtLeast(0f), airBottom + glazeDepth * 0.82f)
+                    x += step
+                }
+                GroundGeometry(accentPath = path, glazeDepthPx = glazeDepth)
+            }
+        }
+    }
+}
+
+private const val DryGrainStepDp = 18f
+private const val DryGrainAlpha = 0.28f
+private const val WetSheenAlpha = 0.36f
+private const val SnowSampleStepDp = 10f
+private const val SnowUnderFadeAlpha = 0.90f
+private const val FrostSpikeStepDp = 11f
+private const val FrostCrustAlpha = 0.45f
+private const val FrostCrystalAlpha = 0.85f
+private const val IcyStreakStepDp = 22f
+private const val IcyTopAlpha = 0.72f
+private const val IcyBottomAlpha = 0.14f
+private const val IcyStreakAlpha = 0.52f
 
 /**
  * The silhouette of one run of cloud: flat along the bottom, lobed across the top.

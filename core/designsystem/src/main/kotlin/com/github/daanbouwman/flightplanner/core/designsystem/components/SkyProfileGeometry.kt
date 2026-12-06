@@ -9,7 +9,9 @@ import com.github.daanbouwman.flightplanner.model.PresentWeather
 import com.github.daanbouwman.flightplanner.model.SkyCover
 import com.github.daanbouwman.flightplanner.model.WeatherIntensity
 import com.github.daanbouwman.flightplanner.model.WeatherPhenomenon
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -451,12 +453,74 @@ internal fun driftFactor(fraction: Float): Float =
 
 /** A 10 kt wind crosses the frame in this long. See [driftPeriodMillis]. */
 internal const val ReferenceWindKt: Int = 10
-internal const val ReferenceDriftPeriodMillis: Int = 110_000
-internal const val MinDriftPeriodMillis: Int = 34_000
-internal const val MaxDriftPeriodMillis: Int = 260_000
+internal const val ReferenceDriftPeriodMillis: Int = 220_000
+internal const val MinDriftPeriodMillis: Int = 68_000
+internal const val MaxDriftPeriodMillis: Int = 520_000
 
 /** The drift a deck at ground level would get. See [driftFactor]. */
 internal const val MinDriftFactor: Float = 0.45f
+
+/**
+ * Duration of one master drift cycle adjusted by the wind's in-plane component [driftComponent].
+ *
+ * Folding `abs(driftComponent)` into the animation period instead of multiplying inside
+ * `travel` preserves an exact integer number of frame crossings per cycle so `RepeatMode.Restart`
+ * never jumps when resetting from `1f` to `0f`.
+ */
+internal fun effectiveDriftPeriodMillis(windSpeedKt: Int, driftComponent: Float): Int {
+    val crossFactor = abs(driftComponent).coerceIn(0f, 1f)
+    if (windSpeedKt <= 0 || crossFactor <= 1e-3f) return 0
+    val scaled = (ReferenceDriftPeriodMillis * ReferenceWindKt / (windSpeedKt * crossFactor)).roundToInt()
+    return scaled.coerceIn(MinDriftPeriodMillis, MaxDriftPeriodMillis)
+}
+
+/**
+ * Whole crossings of the scene in one master drift cycle (`1`, `2`, or `3` by height band).
+ * Integer crossings guarantee every deck lands back at its exact start phase on cycle restart.
+ */
+internal fun driftCrossingCount(fraction: Float): Int {
+    val clamped = fraction.coerceIn(0f, 1f)
+    return when {
+        clamped < 0.45f -> 1
+        clamped < 0.72f -> 2
+        else -> 3
+    }
+}
+
+/** Normalised gustiness intensity in `0f..1f` when [windGustKt] strictly exceeds [windSpeedKt]. */
+internal fun gustSurgeFactor(windSpeedKt: Int?, windGustKt: Int?): Float {
+    if (windSpeedKt == null || windGustKt == null || windGustKt <= windSpeedKt) return 0f
+    return ((windGustKt - windSpeedKt).toFloat() / MaxGustSpreadKt).coerceIn(0f, 1f)
+}
+
+/**
+ * Smooth periodic gust displacement (fraction of frame width) for [phase] in `0f..1f`.
+ * Strictly zero at `0f` and `1f` so additive gust pulsing stays seamless across restarts.
+ */
+internal fun gustOffsetFraction(phase: Float, surge: Float): Float {
+    val clampedSurge = surge.coerceIn(0f, 1f)
+    if (clampedSurge <= 0f) return 0f
+    val clampedPhase = phase.coerceIn(0f, 1f)
+    if (clampedPhase == 0f || clampedPhase == 1f) return 0f
+    val angle = 2.0 * PI * clampedPhase
+    val wave = 0.72 * sin(angle) + 0.28 * sin(2.0 * angle)
+    return (wave * MaxGustOffsetFraction * clampedSurge).toFloat()
+}
+
+/** Fraction of the ground band covered by a surface snow cap for [depthInches]. */
+internal fun snowCapFraction(depthInches: Double?): Float {
+    if (depthInches == null || depthInches <= 0.0) return DefaultSnowCapFraction
+    val t = (depthInches / MaxSnowDepthInches).toFloat().coerceIn(0f, 1f)
+    return MinSnowCapFraction + t * (MaxSnowCapFraction - MinSnowCapFraction)
+}
+
+internal const val GustPeriodMillis: Int = 4_200
+private const val MaxGustSpreadKt = 20f
+private const val MaxGustOffsetFraction = 0.045f
+private const val DefaultSnowCapFraction = 0.30f
+private const val MinSnowCapFraction = 0.25f
+private const val MaxSnowCapFraction = 0.68f
+private const val MaxSnowDepthInches = 12.0
 
 // ---------------------------------------------------------------------------
 // The section plane, and what follows from committing to it

@@ -2776,7 +2776,7 @@ of it, on every surface that names an aircraft. Design canvas:
 | **I6** | Design system | ✅ `AircraftSilhouette`; the route map's plane, 24 dp, in place of the arrowhead where the leg is at least 1.6 plane lengths; `renderSilhouetteMask` for Glance |
 | **I7** | Phone surfaces | ✅ Fleet rows (48 dp, `primary` once flown), Fleet detail hero (planform alone, no dimensions), Plan cards and both route-detail heroes, Stats "Most flown" (28 dp), Logbook (16 dp glyph before the airframe) |
 | **I8** | Widget and watch | ✅ The aircraft widget's two-row band; the challenge map's plane; the watch face's plane. The one-row widgets are unchanged: the four-cell row is full |
-| **I9** | Docs, goldens, performance | 🚧 |
+| **I9** | Docs, goldens, performance | ✅ Goldens recorded across Fleet, Plan, Route detail, Logbook, Stats, and Settings; `:core:mapscene` benchmarked and `startupBaselineProfile` regenerated (`152 ms` median cold start); documented in `DESIGN-SYSTEM.md` |
 
 What the device found:
 
