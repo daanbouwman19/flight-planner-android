@@ -390,8 +390,8 @@ private fun AirportLine(row: RouteRow, departureRules: FlightRules, destinationR
                     row.destination.icao,
                     row.aircraft.id,
                 ),
+                modifier = Modifier.weight(1f),
             )
-            Box(modifier = Modifier.weight(1f))
             AirportEnd(
                 icao = row.destination.icao,
                 rules = destinationRules,
@@ -404,6 +404,7 @@ private fun AirportLine(row: RouteRow, departureRules: FlightRules, destinationR
                     row.destination.icao,
                     row.aircraft.id,
                 ),
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -418,9 +419,14 @@ private fun AirportEnd(
     alignment: Alignment.Horizontal,
     textAlign: TextAlign,
     sharedKey: String,
+    modifier: Modifier = Modifier,
 ) {
     val tooShortLabel = stringResource(R.string.plan_runway_short)
+    // Join the number and its unit with a non-breaking space so a narrow column
+    // at font scale 2.0 wraps after "RWY" instead of clipping "ft" off the end.
+    val formattedLength = lengthText(runwayFt).replace(' ', '\u00A0')
     Column(
+        modifier = modifier,
         horizontalAlignment = alignment,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -434,7 +440,7 @@ private fun AirportEnd(
             modifier = Modifier.sharedRouteElement(sharedKey),
         )
         Text(
-            text = stringResource(R.string.plan_runway_value, lengthText(runwayFt)),
+            text = stringResource(R.string.plan_runway_value, formattedLength),
             style = MaterialTheme.typography.labelSmall.asChartFigure(),
             // Colour carries the warning rather than a separate icon, so the
             // figure and the judgement of it are the same glyphs. The
@@ -444,7 +450,7 @@ private fun AirportEnd(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
-            maxLines = 1,
+            maxLines = 2,
             textAlign = textAlign,
             modifier = Modifier.semantics {
                 if (runwayTooShort) contentDescription = tooShortLabel

@@ -9,7 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.github.daanbouwman.flightplanner.core.designsystem.theme.withTabularFigures
+import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 import com.github.daanbouwman.flightplanner.model.Airport
 
 /**
@@ -37,14 +37,14 @@ internal fun AirportRow(airport: Airport, onClick: () -> Unit, modifier: Modifie
         trailingContent = {
             Text(
                 text = lengthText(airport.longestRunwayFt),
-                style = MaterialTheme.typography.labelMedium.withTabularFigures(),
+                style = MaterialTheme.typography.labelMedium.asChartFigure(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
     ) {
         Text(
             text = airport.icao,
-            style = MaterialTheme.typography.titleMedium.withTabularFigures(),
+            style = MaterialTheme.typography.titleMedium.asChartFigure(),
         )
     }
 }

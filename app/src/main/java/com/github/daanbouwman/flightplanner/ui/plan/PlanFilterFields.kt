@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.github.daanbouwman.flightplanner.ui.distanceText
@@ -48,7 +49,8 @@ import com.github.daanbouwman.flightplanner.model.Airport
  * The two fields split the width evenly and fill the row, so their outer edges line
  * up with the scope chips above and with the card column below. Sized to their
  * content they left a ragged edge, and the block read as three unrelated things
- * rather than as one set of controls.
+ * rather than as one set of controls. At large font scales ([StackFiltersAtFontScale])
+ * they stack in a column so letter-spaced labels (`DEPARTURE`) fit without truncation.
  */
 @Composable
 fun PlanFilterFields(
@@ -59,6 +61,44 @@ fun PlanFilterFields(
     modifier: Modifier = Modifier,
 ) {
     val unset = stringResource(R.string.plan_filter_unset)
+    val stacked = LocalDensity.current.fontScale >= StackFiltersAtFontScale
+
+    @Composable
+    fun departureField(fieldModifier: Modifier) {
+        FilterField(
+            label = stringResource(R.string.plan_filter_departure_label),
+            value = lockedDeparture?.icao ?: unset,
+            detail = lockedDeparture?.name,
+            selected = lockedDeparture != null,
+            onClick = onPickDeparture,
+            modifier = fieldModifier,
+        )
+    }
+
+    @Composable
+    fun aircraftField(fieldModifier: Modifier) {
+        FilterField(
+            label = stringResource(R.string.plan_filter_aircraft_label),
+            value = selectedAircraft?.variant ?: unset,
+            detail = selectedAircraft?.let {
+                stringResource(R.string.plan_filter_envelope, distanceText(it.rangeNm), lengthText(it.requiredRunwayFt))
+            },
+            selected = selectedAircraft != null,
+            onClick = onPickAircraft,
+            modifier = fieldModifier,
+        )
+    }
+
+    if (stacked) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            departureField(Modifier.fillMaxWidth())
+            aircraftField(Modifier.fillMaxWidth())
+        }
+        return
+    }
 
     Row(
         // Intrinsic height plus `fillMaxHeight` on each field, so the pair stays
@@ -69,30 +109,20 @@ fun PlanFilterFields(
             .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilterField(
-            label = stringResource(R.string.plan_filter_departure_label),
-            value = lockedDeparture?.icao ?: unset,
-            detail = lockedDeparture?.name,
-            selected = lockedDeparture != null,
-            onClick = onPickDeparture,
-            modifier = Modifier
+        departureField(
+            Modifier
                 .weight(1f)
                 .fillMaxHeight(),
         )
-        FilterField(
-            label = stringResource(R.string.plan_filter_aircraft_label),
-            value = selectedAircraft?.variant ?: unset,
-            detail = selectedAircraft?.let {
-                stringResource(R.string.plan_filter_envelope, distanceText(it.rangeNm), lengthText(it.requiredRunwayFt))
-            },
-            selected = selectedAircraft != null,
-            onClick = onPickAircraft,
-            modifier = Modifier
+        aircraftField(
+            Modifier
                 .weight(1f)
                 .fillMaxHeight(),
         )
     }
 }
+
+private const val StackFiltersAtFontScale = 1.5f
 
 @LightDarkPreview
 @CompactWidthPreview
