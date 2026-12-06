@@ -101,6 +101,46 @@ class SimplifyTest {
         outline.ringMinLon.toList() shouldContainExactly listOf(0f, 10f)
     }
 
+    @Test
+    fun `duplicate lake rings are deduplicated so their even-odd cuts do not cancel`() {
+        val continent = ring(0.0 to 0.0, 20.0 to 0.0, 20.0 to 20.0, 0.0 to 20.0, 0.0 to 0.0)
+        val lakeA = ring(4.0 to 4.0, 8.0 to 4.0, 8.0 to 8.0, 4.0 to 8.0, 4.0 to 4.0)
+        // Same ring, reversed winding and rotated start vertex.
+        val lakeB = ring(8.0 to 8.0, 8.0 to 4.0, 4.0 to 4.0, 4.0 to 8.0, 8.0 to 8.0)
+
+        val holes = lakeHoles(
+            land = assemble(listOf(continent)),
+            lakes = listOf(PolygonRings(lakeA, emptyList()), PolygonRings(lakeB, emptyList())),
+        )
+        holes.size shouldBe 1
+        containsPoint(assemble(listOf(continent) + holes), 6.0, 6.0) shouldBe false
+    }
+
+    @Test
+    fun `lake already present in land skips both its exterior and its island rings`() {
+        val mainland = ring(0.0 to 0.0, 20.0 to 0.0, 20.0 to 20.0, 0.0 to 20.0, 0.0 to 0.0)
+        val lake = ring(2.0 to 2.0, 10.0 to 2.0, 10.0 to 10.0, 2.0 to 10.0, 2.0 to 2.0)
+        // Centred island covers the lake exterior's centroid (5.2, 5.2).
+        val island = ring(4.0 to 4.0, 6.0 to 4.0, 6.0 to 6.0, 4.0 to 6.0, 4.0 to 4.0)
+        val land = assemble(listOf(mainland, lake, island))
+
+        val holes = lakeHoles(land, listOf(PolygonRings(lake, listOf(island))))
+        holes.size shouldBe 0
+        // Island still reads as land and lake still reads as water.
+        containsPoint(land, 5.0, 5.0) shouldBe true
+        containsPoint(land, 8.0, 8.0) shouldBe false
+    }
+
+    @Test
+    fun `concave C-shaped ring still yields a strict interior point`() {
+        val cShape = ring(
+            0.0 to 0.0, 10.0 to 0.0, 10.0 to 1.0, 1.0 to 1.0,
+            1.0 to 9.0, 10.0 to 9.0, 10.0 to 10.0, 0.0 to 10.0, 0.0 to 0.0,
+        )
+        val pt = requireNotNull(interiorPoint(cShape))
+        containsPoint(assemble(listOf(cShape)), pt.first, pt.second) shouldBe true
+    }
+
     private fun ring(vararg points: Pair<Double, Double>) = Ring(
         lon = DoubleArray(points.size) { points[it].first },
         lat = DoubleArray(points.size) { points[it].second },

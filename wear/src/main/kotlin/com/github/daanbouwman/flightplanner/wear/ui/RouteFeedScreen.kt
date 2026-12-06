@@ -1,6 +1,5 @@
 package com.github.daanbouwman.flightplanner.wear.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,13 +20,16 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -34,6 +37,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -51,6 +56,8 @@ import androidx.wear.compose.material3.Text
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.wear.R
 import com.github.daanbouwman.flightplanner.wear.handoff.HandoffResult
+import com.github.daanbouwman.flightplanner.wear.map.WatchFace
+import com.github.daanbouwman.flightplanner.wear.map.WatchSceneSource
 import com.github.daanbouwman.flightplanner.wear.route.WatchRouteCard
 import com.github.daanbouwman.flightplanner.wear.route.WatchRouteFeedState
 import com.github.daanbouwman.flightplanner.wear.ui.theme.WearRouteType
@@ -63,6 +70,16 @@ import kotlinx.coroutines.flow.Flow
  *
  * Stateless in the usual sense — everything it needs arrives as arguments — so
  * a preview or a test can compose it without Hilt, an asset or a paired phone.
+ *
+ * @param scenes where each face's map comes from. The app passes the
+ *   ViewModel's cache, which builds the pages around the settled one ahead of
+ *   time; the default builds each map as it is drawn, which looks identical and
+ *   costs the UI thread the build. See [WatchRouteMap].
+ * @param onFaceMeasured told the face's size and density once they are known —
+ *   on the first layout, while the feed is still loading — so the maps can be
+ *   built before the first page is shown. Measured here rather than on a page
+ *   because this box exists in every state, and the pager and each of its pages
+ *   fill it exactly, so it is the map's own size.
  */
 @Composable
 internal fun RouteFeedScreen(
@@ -71,8 +88,22 @@ internal fun RouteFeedScreen(
     onPageSettled: (Int) -> Unit,
     onOpenOnPhone: (WatchRouteCard) -> Unit,
     modifier: Modifier = Modifier,
+    scenes: WatchSceneSource = WatchSceneSource.Direct,
+    onFaceMeasured: (WatchFace) -> Unit = {},
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
+    val density = LocalDensity.current.density
+    val latestOnFaceMeasured by rememberUpdatedState(onFaceMeasured)
+    var extentPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(extentPx, density) {
+        if (extentPx > 0) {
+            latestOnFaceMeasured(WatchFace(extentPx = extentPx, density = density))
+        }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { size -> extentPx = minOf(size.width, size.height) },
+    ) {
         when (state) {
             WatchRouteFeedState.Loading -> CentredMessage(stringResource(R.string.route_loading))
 
@@ -84,6 +115,7 @@ internal fun RouteFeedScreen(
             is WatchRouteFeedState.Ready -> RoutePager(
                 routes = state.routes,
                 outline = state.outline,
+                scenes = scenes,
                 onPageSettled = onPageSettled,
                 onOpenOnPhone = onOpenOnPhone,
             )
@@ -96,6 +128,7 @@ internal fun RouteFeedScreen(
 private fun RoutePager(
     routes: List<WatchRouteCard>,
     outline: WorldOutline,
+    scenes: WatchSceneSource,
     onPageSettled: (Int) -> Unit,
     onOpenOnPhone: (WatchRouteCard) -> Unit,
 ) {
@@ -128,7 +161,7 @@ private fun RoutePager(
     VerticalPager(
         state = pager,
         modifier = Modifier.fillMaxSize(),
-        key = { page -> routes[page].key() },
+        key = { page -> "$page:${routes[page].key()}" },
         flingBehavior = PagerScaffoldDefaults.snapWithSpringFlingBehavior(pager),
         rotaryScrollableBehavior = RotaryScrollableDefaults.snapBehavior(pager),
     ) { page ->
@@ -140,7 +173,7 @@ private fun RoutePager(
         // of the raw `spring()` the invariants forbid outside
         // `:core:designsystem` — a facade `:wear` deliberately cannot reach.
         AnimatedPage(pageIndex = page, pagerState = pager) {
-            RouteFace(route = routes[page], outline = outline, onOpenOnPhone = onOpenOnPhone)
+            RouteFace(route = routes[page], outline = outline, scenes = scenes, onOpenOnPhone = onOpenOnPhone)
         }
     }
 }
@@ -171,6 +204,7 @@ private fun RoutePager(
 private fun RouteFace(
     route: WatchRouteCard,
     outline: WorldOutline,
+    scenes: WatchSceneSource,
     onOpenOnPhone: (WatchRouteCard) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -201,9 +235,10 @@ private fun RouteFace(
         val face = maxHeight
 
         WatchRouteMap(
-            arc = route.arc,
+            route = route,
             outline = outline,
             palette = rememberWatchMapPalette(),
+            scenes = scenes,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -309,32 +344,41 @@ private fun IcaoCode(code: String, modifier: Modifier = Modifier) {
  */
 @Composable
 private fun RouteArrow(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val stroke = Stroke(
-            width = ARROW_STROKE_DP.dp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round,
-        )
-        val midY = size.height / 2f
-        val head = size.width - stroke.width / 2f
-        drawLine(
-            color = color,
-            start = Offset(stroke.width / 2f, midY),
-            end = Offset(head, midY),
-            strokeWidth = stroke.width,
-            cap = StrokeCap.Round,
-        )
-        val barb = size.height * ARROW_BARB_FRACTION
-        drawPath(
-            path = Path().apply {
+    val latestColor by rememberUpdatedState(color)
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val stroke = Stroke(
+                width = ARROW_STROKE_DP.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
+            val midY = size.height / 2f
+            val head = size.width - stroke.width / 2f
+            val start = Offset(stroke.width / 2f, midY)
+            val end = Offset(head, midY)
+            val barb = size.height * ARROW_BARB_FRACTION
+            val chevron = Path().apply {
                 moveTo(head - barb, midY - barb)
                 lineTo(head, midY)
                 lineTo(head - barb, midY + barb)
-            },
-            color = color,
-            style = stroke,
-        )
-    }
+            }
+            onDrawBehind {
+                val ink = latestColor
+                drawLine(
+                    color = ink,
+                    start = start,
+                    end = end,
+                    strokeWidth = stroke.width,
+                    cap = StrokeCap.Round,
+                )
+                drawPath(
+                    path = chevron,
+                    color = ink,
+                    style = stroke,
+                )
+            }
+        },
+    )
 }
 
 /**

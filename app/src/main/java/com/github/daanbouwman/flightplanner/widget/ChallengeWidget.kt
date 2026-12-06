@@ -43,6 +43,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.github.daanbouwman.flightplanner.MainActivity
 import com.github.daanbouwman.flightplanner.R
+import com.github.daanbouwman.flightplanner.aircraftart.AircraftArt
 import com.github.daanbouwman.flightplanner.core.designsystem.components.renderRouteMapLayers
 import com.github.daanbouwman.flightplanner.launch.LaunchIntents.putLaunchRequest
 import com.github.daanbouwman.flightplanner.launch.LaunchRequest
@@ -87,7 +88,19 @@ import java.time.format.DateTimeFormatter
  */
 class ChallengeWidget : GlanceAppWidget() {
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(setOf(COMPACT, WIDE))
+    /**
+     * Exact, not responsive: **the map is a bitmap, and a bitmap must be
+     * rendered at the size it is shown.** Responsive mode composes each bucket
+     * once at the bucket's own size — 250 × 100 dp for the wide one — and the
+     * launcher then stretches that layout over the real grant. Text and chips
+     * reflow; the map, shown `FillBounds`, was simply scaled: on the reference
+     * phone's default 4 × 2 grant (376 × 204 dp) by 1.5 across and 2 down, which
+     * read on the home screen as a blurred, squashed map. Exact composes at the
+     * size the launcher reports for each orientation, so [renderChallengeMap]
+     * draws at the card's own pixels and a 1 dp coast is one device pixel wide.
+     * The layouts still choose by width, against [WidgetWideThreshold].
+     */
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     /**
      * The picker draws the preview at the widget's default 4×2 cells, but
@@ -140,40 +153,58 @@ class ChallengeWidget : GlanceAppWidget() {
         /** Four cells wide: the full card. */
         val WIDE: DpSize = DpSize(250.dp, 100.dp)
 
-        internal val PREVIEW_STATE = ChallengeState.Ready(
-            date = LocalDate.of(2026, 9, 16),
-            departureIcao = "EHAM",
-            destinationIcao = "KJFK",
-            aircraftName = "Boeing 787-9",
-            distanceText = "3,162 NM",
-            eteText = "6:33",
-            arc = RouteArc.sampleGeographic(52.3086, 4.7639, 40.6398, -73.7789, samples = RouteArc.CARD_SAMPLES),
-            route = Destination.RouteDetail("EHAM", "KJFK", aircraftId = 0, distanceNm = 3_162),
-        )
+        internal val PREVIEW_STATE: ChallengeState.Ready by lazy {
+            ChallengeState.Ready(
+                date = LocalDate.of(2026, 9, 16),
+                departureIcao = "EHAM",
+                destinationIcao = "KJFK",
+                // The seed fleet's own 787, as the aircraft widget's preview names it,
+                // so the outline drawn on the leg is the airframe the card names.
+                aircraftName = "Boeing 787-10 Dreamliner",
+                distanceText = "3,162 NM",
+                eteText = "6:33",
+                arc = RouteArc.sampleGeographic(52.3086, 4.7639, 40.6398, -73.7789, samples = RouteArc.CARD_SAMPLES),
+                route = Destination.RouteDetail("EHAM", "KJFK", aircraftId = 0, distanceNm = 3_162),
+                shape = AircraftArt.byId("b78x"),
+            )
+        }
     }
 }
 
-/** The map, as Android bitmaps Glance can show. One per [com.github.daanbouwman.flightplanner.core.designsystem.components.RouteMapLayer]. */
+/** The map, as Android bitmaps Glance can show. One per `RouteMapLayer` (`:core:mapscene`). */
 class ChallengeMap(val land: Bitmap, val casing: Bitmap, val route: Bitmap)
+
+/**
+ * Cap for the widget map's bitmap density.
+ *
+ * `SizeMode.Exact` serialises one set of three `ARGB_8888` layers per launcher
+ * orientation grant into one `RemoteViews`. At 3.5×–4× display density on a 4×2
+ * grant that can exceed AOSP's `1.5 × screen` widget bitmap memory cap; capping
+ * at 2× keeps total bitmap memory well under the limit across both orientations
+ * while keeping the 8 %/16 % alpha map crisp under `FillBounds`.
+ */
+private const val MAX_MAP_RENDER_DENSITY = 2f
 
 /**
  * Renders the map for a card of [size] at [density], or null when the state
  * has no route. Pixels, not dp: the bitmap is shown `FillBounds` in a box of
- * exactly this size, so rendering at the box's own pixel size is what keeps a
- * 1 dp coast one device pixel wide.
+ * exactly this size, with density capped by [MAX_MAP_RENDER_DENSITY] to stay
+ * within Android's `RemoteViews` bitmap memory budget.
  */
 fun renderChallengeMap(state: ChallengeState, outline: WorldOutline, size: DpSize, density: Density): ChallengeMap? {
     val ready = state as? ChallengeState.Ready ?: return null
-    val layers = with(density) {
+    val effectiveDensity = Density(minOf(density.density, MAX_MAP_RENDER_DENSITY))
+    val layers = with(effectiveDensity) {
         renderRouteMapLayers(
             arc = ready.arc,
             outline = outline,
             widthPx = size.width.roundToPx(),
             heightPx = size.height.roundToPx(),
-            density = density,
+            density = effectiveDensity,
             // The band the airframe line is printed across; the route is framed
             // below it, exactly as on the route card.
             topInsetPx = (WidgetPadding + TITLE_LINE).toPx(),
+            aircraft = ready.shape,
         )
     } ?: return null
     return ChallengeMap(
@@ -188,15 +219,16 @@ fun renderChallengeMap(state: ChallengeState, outline: WorldOutline, size: DpSiz
 private fun ChallengeSurface(state: ChallengeState, outline: WorldOutline, palette: WidgetPalette) {
     val context = LocalContext.current
     val size = LocalSize.current
+    val density = context.resources.displayMetrics.density
     val request = when (state) {
         is ChallengeState.Ready -> LaunchRequest.OpenRoute(state.route)
         ChallengeState.FleetEmpty, ChallengeState.Unavailable -> LaunchRequest.GenerateRoutes
     }
     val open = actionStartActivity(Intent(context, MainActivity::class.java).putLaunchRequest(request))
-    // Once per size, not per recomposition: Glance composes each responsive
+    // Once per size, not per recomposition: Glance composes each exact
     // size separately and this is three bitmap fills.
-    val map = remember(state, outline, size) {
-        renderChallengeMap(state, outline, size, Density(context.resources.displayMetrics.density))
+    val map = remember(state, outline, size, density) {
+        renderChallengeMap(state, outline, size, Density(density))
     }
     Box(
         modifier = GlanceModifier

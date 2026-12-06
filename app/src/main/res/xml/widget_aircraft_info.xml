@@ -5,8 +5,8 @@
     carries all of it in two lines — the airframe, the date, the type code,
     the range, the flown status as a dot. Resizable to four cells, which adds
     the runway figure and states the status in words, and to two rows, which
-    is the challenge card's three-band layout with an empty band where that
-    card draws its map.
+    is the challenge card's three-band layout with the airframe's silhouette
+    where that card draws its map.
 
     The width floor is the challenge widget's 140dp, deliberately: the two
     widgets share a slot, and a floor above what a launcher's two cells

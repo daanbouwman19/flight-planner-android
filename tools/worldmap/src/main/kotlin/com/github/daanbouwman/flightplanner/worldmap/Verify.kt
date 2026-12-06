@@ -3,6 +3,7 @@ package com.github.daanbouwman.flightplanner.worldmap
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.routing.WorldOutlineCodec
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -42,19 +43,40 @@ fun main(args: Array<String>) {
         if (!condition) failures += message
     }
 
-    val sourceJson = File(opts.input.parentFile, "source.json")
+    // Every selected source snapshot — land and lakes — must match the hash
+    // declared for it in `source.json`.
+    val sourceJson = File(opts.input.parentFile ?: File("."), "source.json")
+    check(sourceJson.isFile, "Source manifest missing: $sourceJson")
     if (sourceJson.isFile) {
-        val declared = Json.parseToJsonElement(sourceJson.readText())
-            .jsonObject["sha256"]?.jsonPrimitive?.content
-        val actual = sha256(opts.input)
-        check(
-            declared == null || declared == actual,
-            "Source snapshot does not match source.json.\n" +
-                "  declared: $declared\n" +
-                "  actual  : $actual\n" +
-                "  Either the snapshot was refreshed without updating source.json,\n" +
-                "  or source.json was updated without refreshing the snapshot.",
-        )
+        val declaredByName = LinkedHashMap<String, String>()
+        val files = Json.parseToJsonElement(sourceJson.readText()).jsonObject["files"]?.jsonArray.orEmpty()
+        check(files.isNotEmpty(), "source.json names no snapshot files")
+        for (entry in files) {
+            val name = entry.jsonObject["name"]?.jsonPrimitive?.content ?: continue
+            val declared = entry.jsonObject["sha256"]?.jsonPrimitive?.content ?: continue
+            declaredByName[name] = declared
+        }
+        val selected = listOfNotNull(opts.input, opts.lakes)
+        for (snapshot in selected) {
+            if (!snapshot.isFile) {
+                failures += "Source snapshot missing: $snapshot"
+                continue
+            }
+            val declared = declaredByName[snapshot.name]
+            if (declared == null) {
+                failures += "Source snapshot ${snapshot.name} has no declared sha256 in $sourceJson"
+                continue
+            }
+            val actual = sha256(snapshot)
+            check(
+                declared == actual,
+                "Source snapshot ${snapshot.name} does not match source.json.\n" +
+                    "  declared: $declared\n" +
+                    "  actual  : $actual\n" +
+                    "  Either the snapshot was refreshed without updating source.json,\n" +
+                    "  or source.json was updated without refreshing the snapshot.",
+            )
+        }
     }
 
     val outline = WorldOutlineCodec.decode(opts.output.readBytes())
@@ -150,6 +172,20 @@ private val PROBES = listOf(
     Probe("the southern Indian Ocean", -40.0, 80.0, land = false),
     Probe("the Arctic Ocean north of Siberia", 84.0, 100.0, land = false),
     Probe("the Gulf of Guinea", 0.0, 0.0, land = false),
+    // The lakes cut out of the land. The IJsselmeer is the reason they are
+    // there; the Caspian is the trap — already a hole in the land polygons, so
+    // cut a second time it would fill back in as land.
+    Probe("the IJsselmeer", 52.80, 5.40, land = false),
+    Probe("the Caspian Sea", 42.0, 50.5, land = false),
+    Probe("Lake Victoria", -1.0, 33.0, land = false),
+    Probe("Lake Superior", 47.7, -87.5, land = false),
+    // Lake Volta is duplicated in Natural Earth 50m; deduplication keeps its
+    // even-odd cut from cancelling itself out back to land.
+    Probe("Lake Volta", 7.669893, -0.231864, land = false),
+    // Bratsk Reservoir is deeply concave; the scanline interior-point finder
+    // keeps it from being dropped.
+    Probe("Bratsk Reservoir", 55.961340, 101.867024, land = false),
+    Probe("Utrecht", 52.09, 5.12, land = true),
 )
 
 /**
