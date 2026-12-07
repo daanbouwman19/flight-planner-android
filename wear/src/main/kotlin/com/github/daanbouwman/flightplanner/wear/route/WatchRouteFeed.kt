@@ -1,6 +1,7 @@
 package com.github.daanbouwman.flightplanner.wear.route
 
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
+import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.routing.AirportIndex
 import com.github.daanbouwman.flightplanner.routing.GeneratedRoute
 import com.github.daanbouwman.flightplanner.routing.RouteGenerator
@@ -104,7 +105,12 @@ sealed interface WatchRouteFeedState {
     data object Loading : WatchRouteFeedState
 
     /** Routes to swipe through. Never empty — an empty batch is [Unavailable]. */
-    data class Ready(val routes: List<WatchRouteCard>, val outline: WorldOutline) : WatchRouteFeedState
+    data class Ready(
+        val routes: List<WatchRouteCard>,
+        val outline: WorldOutline,
+        val metarRules: Map<String, FlightRules> = emptyMap(),
+        val focusRequestVersion: Int = 0,
+    ) : WatchRouteFeedState
 
     /**
      * Nothing to show: an asset that would not read, or a fleet that produced no

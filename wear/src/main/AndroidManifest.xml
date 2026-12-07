@@ -11,13 +11,12 @@
         android:required="true" />
 
     <!--
-        Route generation is entirely offline — the index ships in the APK — so
-        there is no INTERNET permission here, unlike `:app`, which fetches METAR
-        and satellite tiles. Adding one is a deliberate decision to make, not a
-        line to copy across.
-
-        The vibration is the tap's confirmation that the phone was asked.
+        Route generation is offline, and the settled card fetches METAR weather from
+        NOAA when connectivity is available (falling back silently otherwise). The
+        vibration confirms taps that hand a route to the phone.
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
@@ -50,6 +49,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".tile.ChallengeTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/tile_challenge_label"
+            android:description="@string/tile_challenge_description"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/tile_challenge_preview" />
+        </service>
     </application>
 
 </manifest>

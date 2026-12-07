@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.daanbouwman.flightplanner.mapscene.RouteMapScene
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
+import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.routing.AirportIndex
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.wear.data.WearAirportData
@@ -14,12 +15,16 @@ import com.github.daanbouwman.flightplanner.wear.map.WatchFace
 import com.github.daanbouwman.flightplanner.wear.map.WatchSceneCache
 import com.github.daanbouwman.flightplanner.wear.map.WatchSceneSource
 import com.github.daanbouwman.flightplanner.wear.map.watchRouteScene
+import com.github.daanbouwman.flightplanner.wear.tile.DailyChallengeTileSource
+import com.github.daanbouwman.flightplanner.wear.tile.DailyChallengeTileState
+import com.github.daanbouwman.flightplanner.wear.weather.WatchMetarCache
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -58,18 +63,24 @@ class WatchRouteFeedViewModel internal constructor(
     private val generatorDispatcher: CoroutineDispatcher,
     buildScene: (WatchRouteCard, WorldOutline, WatchFace) -> RouteMapScene? = ::watchRouteScene,
     private val random: Random = Random.Default,
+    private val flightRulesFor: suspend (List<String>) -> Map<String, FlightRules> = { emptyMap() },
+    private val loadChallenge: suspend () -> DailyChallengeTileState = { DailyChallengeTileState.Unavailable },
 ) : ViewModel() {
 
     @Inject
     constructor(
         data: WearAirportData,
         phone: PhoneHandoff,
+        metarCache: WatchMetarCache,
+        challengeSource: DailyChallengeTileSource,
     ) : this(
         loadIndex = data::index,
         loadFleet = data::fleet,
         loadOutline = data::outline,
         handoff = { card -> phone.open(card.asHandoff()) },
         generatorDispatcher = Dispatchers.Default,
+        flightRulesFor = metarCache::flightRulesFor,
+        loadChallenge = challengeSource::load,
     )
 
     private val _state = MutableStateFlow<WatchRouteFeedState>(WatchRouteFeedState.Loading)
@@ -119,6 +130,13 @@ class WatchRouteFeedViewModel internal constructor(
     /** The in-flight scene prefetch; a newer settle replaces it. */
     private var prefetch: Job? = null
 
+    /** Debounced METAR lookup for the settled page; a newer settle replaces it. */
+    private var metarJob: Job? = null
+
+    /** Pending tile focus request arriving before the initial feed finished loading. */
+    private var pendingChallengeFocus = false
+    private var focusJob: Job? = null
+
     init {
         viewModelScope.launch { load() }
     }
@@ -143,7 +161,12 @@ class WatchRouteFeedViewModel internal constructor(
             withContext(prefetchDispatcher) { read { sceneCache.prefetch(first.first(), outline, measured) } }
         }
         _state.value = WatchRouteFeedState.Ready(first, outline)
-        prefetchAround(settledPage)
+        if (pendingChallengeFocus) {
+            applyChallengeFocus()
+        } else {
+            prefetchAround(settledPage)
+            scheduleMetarFetch(settledPage)
+        }
     }
 
     /**
@@ -174,6 +197,7 @@ class WatchRouteFeedViewModel internal constructor(
     fun onPageSettled(page: Int) {
         settledPage = page
         prefetchAround(page)
+        scheduleMetarFetch(page)
 
         val ready = _state.value as? WatchRouteFeedState.Ready ?: return
         val source = feed ?: return
@@ -193,6 +217,48 @@ class WatchRouteFeedViewModel internal constructor(
             // Only restart prefetch when the append actually unlocked pages in the current window.
             if (settledPage + PREFETCH_OFFSETS.max() >= sizeBefore) {
                 prefetchAround(settledPage)
+            }
+        }
+    }
+
+    /** Places Today's Challenge at page 0 and signals the pager to scroll there. */
+    fun focusChallenge() {
+        pendingChallengeFocus = true
+        if (_state.value !is WatchRouteFeedState.Ready) return
+        focusJob?.cancel()
+        focusJob = viewModelScope.launch { applyChallengeFocus() }
+    }
+
+    private suspend fun applyChallengeFocus() {
+        pendingChallengeFocus = false
+        val challenge = (read { loadChallenge() } as? DailyChallengeTileState.Ready)?.card ?: return
+        val current = _state.value as? WatchRouteFeedState.Ready ?: return
+        val updatedRoutes = listOf(challenge) + current.routes.filterNot { it.key() == challenge.key() }
+        face?.let { measured ->
+            withContext(prefetchDispatcher) { read { sceneCache.prefetch(challenge, current.outline, measured) } }
+        }
+        _state.value = current.copy(
+            routes = updatedRoutes,
+            focusRequestVersion = current.focusRequestVersion + 1,
+        )
+        settledPage = 0
+        prefetchAround(0)
+        scheduleMetarFetch(0)
+    }
+
+    private fun scheduleMetarFetch(page: Int) {
+        metarJob?.cancel()
+        val ready = _state.value as? WatchRouteFeedState.Ready ?: return
+        val route = ready.routes.getOrNull(page) ?: return
+        val codes = listOf(route.departureIcao, route.destinationIcao)
+        metarJob = viewModelScope.launch {
+            delay(METAR_SETTLE_DELAY_MS)
+            val fetched = read { flightRulesFor(codes) } ?: return@launch
+            if (fetched.isEmpty()) return@launch
+            val current = _state.value as? WatchRouteFeedState.Ready ?: return@launch
+            val merged = current.metarRules + fetched
+            if (merged != current.metarRules) {
+                _state.value = current.copy(metarRules = merged)
             }
         }
     }
@@ -264,6 +330,7 @@ class WatchRouteFeedViewModel internal constructor(
 
     private companion object {
         const val TAG = "WatchRouteFeed"
+        const val METAR_SETTLE_DELAY_MS = 400L
 
         /**
          * The pages whose maps are built around a settled one, nearest need

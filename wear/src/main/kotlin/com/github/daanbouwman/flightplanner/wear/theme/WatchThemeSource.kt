@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import java.util.concurrent.TimeUnit
@@ -73,6 +74,9 @@ class WatchThemeSource @Inject constructor(
         emitAll(stored())
         emitAll(changes())
     }.distinctUntilChanged()
+
+    /** One-shot read of the stored theme, for components such as tiles that render once per request. */
+    suspend fun current(): WatchThemeState = stored().firstOrNull() ?: WatchThemeSync.Unsynced
 
     /**
      * Exactly one value: the replicated item, or the default.

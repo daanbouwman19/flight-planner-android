@@ -88,6 +88,8 @@ jobs:
           path: |
             app/build/outputs/roborazzi/**
             app/build/reports/roborazzi/**
+            wear/build/outputs/roborazzi/**
+            wear/build/reports/roborazzi/**
           if-no-files-found: ignore
           retention-days: 14
 
