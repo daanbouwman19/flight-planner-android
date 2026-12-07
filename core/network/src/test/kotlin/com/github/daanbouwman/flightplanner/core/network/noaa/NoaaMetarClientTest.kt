@@ -159,6 +159,34 @@ class NoaaMetarClientTest {
     }
 
     @Test
+    fun `fetchMetarsOrNull reports a non-2xx response as a failure`() = runTest {
+        server.enqueue(MockResponse(code = 503))
+
+        client.fetchMetarsOrNull(listOf("KJFK")).shouldBeNull()
+    }
+
+    @Test
+    fun `fetchMetarsOrNull reports an unparsable body as a failure`() = runTest {
+        server.enqueue(MockResponse(body = "not json"))
+
+        client.fetchMetarsOrNull(listOf("KJFK")).shouldBeNull()
+    }
+
+    @Test
+    fun `fetchMetarsOrNull reads a 204 as a successful lookup with no observations`() = runTest {
+        server.enqueue(MockResponse(code = 204))
+
+        client.fetchMetarsOrNull(listOf("KJFK")) shouldBe emptyList()
+    }
+
+    @Test
+    fun `fetchMetarsOrNull reads an empty array as a successful lookup with no observations`() = runTest {
+        server.enqueue(MockResponse(body = "[]"))
+
+        client.fetchMetarsOrNull(listOf("KJFK")) shouldBe emptyList()
+    }
+
+    @Test
     fun `one malformed element does not discard the rest of the batch`() = runTest {
         val body = "[{\"noIcaoId\": true}, " + TWO_STATION_RESPONSE.trim().removePrefix("[")
         server.enqueue(MockResponse(body = body))

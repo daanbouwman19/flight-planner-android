@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.daanbouwman.flightplanner.mapscene.RouteMapScene
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
-import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.routing.AirportIndex
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.wear.data.WearAirportData
@@ -18,6 +17,7 @@ import com.github.daanbouwman.flightplanner.wear.map.watchRouteScene
 import com.github.daanbouwman.flightplanner.wear.tile.DailyChallengeTileSource
 import com.github.daanbouwman.flightplanner.wear.tile.DailyChallengeTileState
 import com.github.daanbouwman.flightplanner.wear.weather.WatchMetarCache
+import com.github.daanbouwman.flightplanner.wear.weather.WatchMetarLookup
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -63,7 +63,7 @@ class WatchRouteFeedViewModel internal constructor(
     private val generatorDispatcher: CoroutineDispatcher,
     buildScene: (WatchRouteCard, WorldOutline, WatchFace) -> RouteMapScene? = ::watchRouteScene,
     private val random: Random = Random.Default,
-    private val flightRulesFor: suspend (List<String>) -> Map<String, FlightRules> = { emptyMap() },
+    private val flightRulesFor: suspend (List<String>) -> WatchMetarLookup = { WatchMetarLookup.Empty },
     private val loadChallenge: suspend () -> DailyChallengeTileState = { DailyChallengeTileState.Unavailable },
 ) : ViewModel() {
 
@@ -232,14 +232,17 @@ class WatchRouteFeedViewModel internal constructor(
     private suspend fun applyChallengeFocus() {
         pendingChallengeFocus = false
         val challenge = (read { loadChallenge() } as? DailyChallengeTileState.Ready)?.card ?: return
-        val current = _state.value as? WatchRouteFeedState.Ready ?: return
-        val updatedRoutes = listOf(challenge) + current.routes.filterNot { it.key() == challenge.key() }
+        val beforePrefetch = _state.value as? WatchRouteFeedState.Ready ?: return
         face?.let { measured ->
-            withContext(prefetchDispatcher) { read { sceneCache.prefetch(challenge, current.outline, measured) } }
+            withContext(prefetchDispatcher) { read { sceneCache.prefetch(challenge, beforePrefetch.outline, measured) } }
         }
-        _state.value = current.copy(
+        // Re-read after the suspension: a top-up append or a METAR update that
+        // landed while the scene was prefetching must survive this write.
+        val latest = _state.value as? WatchRouteFeedState.Ready ?: return
+        val updatedRoutes = listOf(challenge) + latest.routes.filterNot { it.key() == challenge.key() }
+        _state.value = latest.copy(
             routes = updatedRoutes,
-            focusRequestVersion = current.focusRequestVersion + 1,
+            focusRequestVersion = latest.focusRequestVersion + 1,
         )
         settledPage = 0
         prefetchAround(0)
@@ -253,12 +256,15 @@ class WatchRouteFeedViewModel internal constructor(
         val codes = listOf(route.departureIcao, route.destinationIcao)
         metarJob = viewModelScope.launch {
             delay(METAR_SETTLE_DELAY_MS)
-            val fetched = read { flightRulesFor(codes) } ?: return@launch
-            if (fetched.isEmpty()) return@launch
+            val lookup = read { flightRulesFor(codes) } ?: return@launch
+            if (lookup.resolvedStations.isEmpty()) return@launch
             val current = _state.value as? WatchRouteFeedState.Ready ?: return@launch
-            val merged = current.metarRules + fetched
-            if (merged != current.metarRules) {
-                _state.value = current.copy(metarRules = merged)
+            // Replace, not merge, for every station the lookup resolved: one that
+            // now reports no rule must lose the badge it had. A station that failed
+            // to resolve keeps its last known rule.
+            val updated = (current.metarRules - lookup.resolvedStations) + lookup.rules
+            if (updated != current.metarRules) {
+                _state.value = current.copy(metarRules = updated)
             }
         }
     }

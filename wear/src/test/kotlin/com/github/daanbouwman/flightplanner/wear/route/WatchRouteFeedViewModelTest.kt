@@ -9,6 +9,7 @@ import com.github.daanbouwman.flightplanner.routing.AirportIndex
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.wear.handoff.HandoffResult
 import com.github.daanbouwman.flightplanner.wear.map.WatchFace
+import com.github.daanbouwman.flightplanner.wear.weather.WatchMetarLookup
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -374,7 +375,10 @@ class WatchRouteFeedViewModelTest {
             random = Random(42),
             flightRulesFor = { icaos ->
                 fetchedCalls += icaos
-                icaos.associateWith { com.github.daanbouwman.flightplanner.model.FlightRules.MVFR }
+                WatchMetarLookup(
+                    resolvedStations = icaos.toSet(),
+                    rules = icaos.associateWith { com.github.daanbouwman.flightplanner.model.FlightRules.MVFR },
+                )
             },
         )
         advanceUntilIdle()
@@ -396,6 +400,47 @@ class WatchRouteFeedViewModelTest {
         ready2.metarRules[ready2.routes[2].departureIcao] shouldBe
             com.github.daanbouwman.flightplanner.model.FlightRules.MVFR
         ready0.routes.isNotEmpty() shouldBe true
+    }
+
+    @Test
+    fun `a resolved lookup with no rule clears the stale badge but a failed one keeps it`() = runTest(dispatcher) {
+        var mode = "rule"
+        val model = WatchRouteFeedViewModel(
+            loadIndex = { testIndex },
+            loadFleet = { testFleet },
+            loadOutline = { WorldOutline.Empty },
+            handoff = { HandoffResult.Sent },
+            generatorDispatcher = dispatcher,
+            buildScene = { _, _, _ -> null },
+            random = Random(42),
+            flightRulesFor = { icaos ->
+                when (mode) {
+                    "rule" -> WatchMetarLookup(
+                        icaos.toSet(),
+                        icaos.associateWith { com.github.daanbouwman.flightplanner.model.FlightRules.VFR },
+                    )
+                    "failed" -> WatchMetarLookup.Empty
+                    else -> WatchMetarLookup(icaos.toSet(), emptyMap())
+                }
+            },
+        )
+        advanceUntilIdle()
+        model.onPageSettled(0)
+        advanceUntilIdle()
+        val dep = model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().routes[0].departureIcao
+        model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().metarRules[dep] shouldBe
+            com.github.daanbouwman.flightplanner.model.FlightRules.VFR
+
+        mode = "failed"
+        model.onPageSettled(0)
+        advanceUntilIdle()
+        model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().metarRules[dep] shouldBe
+            com.github.daanbouwman.flightplanner.model.FlightRules.VFR
+
+        mode = "none"
+        model.onPageSettled(0)
+        advanceUntilIdle()
+        model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().metarRules.containsKey(dep) shouldBe false
     }
 
     @Test

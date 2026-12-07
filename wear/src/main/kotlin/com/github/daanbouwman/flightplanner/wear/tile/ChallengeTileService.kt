@@ -62,7 +62,8 @@ class ChallengeTileService : TileService() {
                 state = state,
                 themeState = theme,
                 deviceConfiguration = requestParams.deviceConfiguration,
-                freshnessIntervalMillis = challengeSource.freshnessIntervalMillis(),
+                freshnessIntervalMillis = (state as? DailyChallengeTileState.Ready)?.freshnessIntervalMillis
+                    ?: challengeSource.freshnessIntervalMillis(),
             )
         }
 

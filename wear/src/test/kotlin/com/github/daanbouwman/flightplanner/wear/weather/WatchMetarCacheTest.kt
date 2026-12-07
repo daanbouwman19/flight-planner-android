@@ -23,7 +23,7 @@ class WatchMetarCacheTest {
             nowMillis = { now },
         )
 
-        cache.flightRulesFor(listOf("eham", "egll")) shouldBe mapOf(
+        cache.flightRulesFor(listOf("eham", "egll")).rules shouldBe mapOf(
             "EHAM" to FlightRules.VFR,
             "EGLL" to FlightRules.VFR,
         )
@@ -31,14 +31,14 @@ class WatchMetarCacheTest {
 
         now += 10L * 60_000L
         nextRule = FlightRules.IFR
-        cache.flightRulesFor(listOf("EHAM", "EGLL")) shouldBe mapOf(
+        cache.flightRulesFor(listOf("EHAM", "EGLL")).rules shouldBe mapOf(
             "EHAM" to FlightRules.VFR,
             "EGLL" to FlightRules.VFR,
         )
         calls shouldHaveSize 1
 
         now += 6L * 60_000L
-        cache.flightRulesFor(listOf("EHAM")) shouldBe mapOf("EHAM" to FlightRules.IFR)
+        cache.flightRulesFor(listOf("EHAM")).rules shouldBe mapOf("EHAM" to FlightRules.IFR)
         calls shouldHaveSize 2
         calls.last() shouldBe listOf("EHAM")
     }
@@ -54,9 +54,45 @@ class WatchMetarCacheTest {
             nowMillis = { 10_000L },
         )
 
-        cache.flightRulesFor(listOf("EHAM")) shouldBe emptyMap()
+        cache.flightRulesFor(listOf("EHAM")) shouldBe WatchMetarLookup(emptySet(), emptyMap())
 
         fail = false
-        cache.flightRulesFor(listOf("EHAM")) shouldBe mapOf("EHAM" to FlightRules.MVFR)
+        cache.flightRulesFor(listOf("EHAM")) shouldBe
+            WatchMetarLookup(setOf("EHAM"), mapOf("EHAM" to FlightRules.MVFR))
+    }
+
+    @Test
+    fun `a failed request reported as null is not cached and is retried`() = runTest {
+        var fail = true
+        var calls = 0
+        val cache = WatchMetarCache(
+            fetchMetars = { icaos ->
+                calls++
+                if (fail) {
+                    null
+                } else {
+                    icaos.map { Metar(station = it, raw = "$it METAR", flightRules = FlightRules.IFR) }
+                }
+            },
+            nowMillis = { 10_000L },
+        )
+
+        cache.flightRulesFor(listOf("EHAM")).resolvedStations shouldBe emptySet()
+
+        fail = false
+        cache.flightRulesFor(listOf("EHAM")).rules shouldBe mapOf("EHAM" to FlightRules.IFR)
+        calls shouldBe 2
+    }
+
+    @Test
+    fun `a successful lookup with no observation resolves the station without a rule`() = runTest {
+        val cache = WatchMetarCache(
+            fetchMetars = { emptyList() },
+            nowMillis = { 10_000L },
+        )
+
+        cache.flightRulesFor(listOf("EHAM")) shouldBe WatchMetarLookup(setOf("EHAM"), emptyMap())
+        // Cached as resolved-with-no-rule: still resolved on the next lookup.
+        cache.flightRulesFor(listOf("EHAM")) shouldBe WatchMetarLookup(setOf("EHAM"), emptyMap())
     }
 }

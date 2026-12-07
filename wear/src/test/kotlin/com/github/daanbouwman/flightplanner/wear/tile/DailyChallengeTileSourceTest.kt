@@ -59,4 +59,35 @@ class DailyChallengeTileSourceTest {
         val fiveSecondsToMidnight = ZonedDateTime.of(2026, 12, 7, 23, 59, 55, 0, ZoneId.of("UTC"))
         source(now = fiveSecondsToMidnight).freshnessIntervalMillis() shouldBe 60_000L
     }
+
+    @Test
+    fun `a load that crosses midnight publishes the new day's challenge with matching freshness`() =
+        runTest(dispatcher) {
+            val beforeMidnight = ZonedDateTime.of(2026, 12, 7, 23, 59, 59, 0, ZoneId.of("UTC"))
+            val afterMidnight = ZonedDateTime.of(2026, 12, 8, 0, 0, 1, 0, ZoneId.of("UTC"))
+            var calls = 0
+            val rolling = DailyChallengeTileSource(
+                loadIndex = { testIndex },
+                loadFleet = { listOf(testAircraft(id = 1), testAircraft(id = 2, typeCode = "B738")) },
+                nowProvider = { if (calls++ == 0) beforeMidnight else afterMidnight },
+                generatorDispatcher = dispatcher,
+            )
+
+            val published = rolling.load().shouldBeInstanceOf<DailyChallengeTileState.Ready>()
+            val expected = source(now = afterMidnight).load().shouldBeInstanceOf<DailyChallengeTileState.Ready>()
+
+            published.date shouldBe afterMidnight.toLocalDate()
+            published.card.departureIcao shouldBe expected.card.departureIcao
+            published.card.destinationIcao shouldBe expected.card.destinationIcao
+            published.card.aircraftTypeCode shouldBe expected.card.aircraftTypeCode
+            published.card.distanceNm shouldBe expected.card.distanceNm
+            published.freshnessIntervalMillis shouldBe (24L * 3_600_000L - 1_000L)
+        }
+
+    @Test
+    fun `Ready carries the freshness computed from the instant that chose its date`() = runTest(dispatcher) {
+        val atTenPm = ZonedDateTime.of(2026, 12, 7, 22, 0, 0, 0, ZoneId.of("UTC"))
+        source(now = atTenPm).load().shouldBeInstanceOf<DailyChallengeTileState.Ready>()
+            .freshnessIntervalMillis shouldBe 2L * 3_600_000L
+    }
 }

@@ -21,8 +21,21 @@ import javax.inject.Singleton
 
 /** Resolved state for Today's Challenge on Wear. */
 sealed interface DailyChallengeTileState {
-    data class Ready(val card: WatchRouteCard, val date: LocalDate) : DailyChallengeTileState
+    /**
+     * [freshnessIntervalMillis] is the time from the instant that decided [date]
+     * to the next local midnight, so the tile expires exactly when its date does.
+     */
+    data class Ready(
+        val card: WatchRouteCard,
+        val date: LocalDate,
+        val freshnessIntervalMillis: Long = DEFAULT_FRESHNESS_MS,
+    ) : DailyChallengeTileState
     data object Unavailable : DailyChallengeTileState
+
+    companion object {
+        /** A day: the fallback for a [Ready] built without a clock, as tests do. */
+        const val DEFAULT_FRESHNESS_MS: Long = 24L * 60L * 60L * 1_000L
+    }
 }
 
 /**
@@ -46,18 +59,26 @@ class DailyChallengeTileSource internal constructor(
         generatorDispatcher = Dispatchers.Default,
     )
 
+    /**
+     * Loading the index and generating can take long enough to cross local
+     * midnight. The date is re-checked after the work, and if it moved the leg
+     * is regenerated once for the new date, so a tile is never published with
+     * yesterday's challenge and a freshness interval that runs to tomorrow's
+     * midnight. A second rollover inside one load is not possible in practice.
+     */
     suspend fun load(): DailyChallengeTileState {
         return try {
-            val today = nowProvider().toLocalDate()
             val index = loadIndex()
             val fleet = loadFleet()
             if (fleet.isEmpty()) return DailyChallengeTileState.Unavailable
-            withContext(generatorDispatcher) {
-                val route = RouteGenerator(index, dispatcher = generatorDispatcher)
-                    .dailyChallenge(fleet = fleet, date = today)
-                    ?: return@withContext DailyChallengeTileState.Unavailable
-                DailyChallengeTileState.Ready(card = route.toCard(index), date = today)
+            var publishedAt = nowProvider()
+            var state = generate(index, fleet, publishedAt)
+            val after = nowProvider()
+            if (after.toLocalDate() != publishedAt.toLocalDate()) {
+                publishedAt = after
+                state = generate(index, fleet, publishedAt)
             }
+            state
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
@@ -66,9 +87,26 @@ class DailyChallengeTileSource internal constructor(
         }
     }
 
+    private suspend fun generate(
+        index: AirportIndex,
+        fleet: List<AircraftSpec>,
+        at: ZonedDateTime,
+    ): DailyChallengeTileState = withContext(generatorDispatcher) {
+        val date = at.toLocalDate()
+        val route = RouteGenerator(index, dispatcher = generatorDispatcher)
+            .dailyChallenge(fleet = fleet, date = date)
+            ?: return@withContext DailyChallengeTileState.Unavailable
+        DailyChallengeTileState.Ready(
+            card = route.toCard(index),
+            date = date,
+            freshnessIntervalMillis = freshnessIntervalMillis(at),
+        )
+    }
+
     /** Milliseconds from now until next local midnight, clamped to at least one minute. */
-    fun freshnessIntervalMillis(): Long {
-        val now = nowProvider()
+    fun freshnessIntervalMillis(): Long = freshnessIntervalMillis(nowProvider())
+
+    private fun freshnessIntervalMillis(now: ZonedDateTime): Long {
         val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
         return Duration.between(now, nextMidnight).toMillis().coerceAtLeast(MIN_FRESHNESS_MS)
     }
