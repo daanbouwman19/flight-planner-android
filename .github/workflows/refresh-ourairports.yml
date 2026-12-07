@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -89,6 +90,9 @@ jobs:
             exit 0
           fi
 
+          # `chore/refresh-ourairports` is bot-owned and disposable; each scheduled
+          # run rebuilds the snapshot cleanly from `main` rather than preserving
+          # manual commits on the refresh branch.
           branch="chore/refresh-ourairports"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -105,3 +109,9 @@ jobs:
               --title "chore(airportdb): refresh OurAirports snapshots" \
               --body "Automated monthly refresh of \`tools/airportdb/data\` and rebuilt \`app/src/main/assets/databases\` verified by \`:tools:airportdb:verifyAirportAsset\`."
           fi
+
+          # Events created with `GITHUB_TOKEN` do not trigger `pull_request`
+          # workflows, so dispatch verification and debug APK builds explicitly
+          # on every creation and update of the refresh branch.
+          gh workflow run verify.yml --ref "$branch"
+          gh workflow run debug-apk.yml --ref "$branch"
