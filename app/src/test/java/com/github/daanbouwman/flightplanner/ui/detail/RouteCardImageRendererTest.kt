@@ -2,6 +2,7 @@ package com.github.daanbouwman.flightplanner.ui.detail
 
 import android.app.Application
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
@@ -33,11 +34,24 @@ class RouteCardImageRendererTest {
         assertEquals(600, bitmap.height)
 
         // Confirm footer divider and background differ from map area.
+        val palette = samplePalette()
         val mapBg = bitmap.getPixel(10, 10)
         val footerBg = bitmap.getPixel(10, 580)
         assertTrue(mapBg != 0)
         assertTrue(footerBg != 0)
         assertTrue(mapBg != footerBg)
+
+        // Confirm the route layer itself drew non-background route-colored pixels in the map band.
+        val primaryArgb = palette.primary.toArgb()
+        var routePixels = 0
+        for (y in 0 until 418) {
+            for (x in 0 until bitmap.width) {
+                if (bitmap.getPixel(x, y) == primaryArgb) {
+                    routePixels++
+                }
+            }
+        }
+        assertTrue("Expected rendered route pixels in map region, found $routePixels", routePixels > 50)
     }
 
     @Test

@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -83,9 +84,49 @@ class RouteDetailPaneViewModel internal constructor(
         loading = viewModelScope.launch {
             val loaded = loader.load(route)
             _state.value = RouteDetailPaneState(route, loaded)
+            launch {
+                loader.observeVisitCounts(loaded.departure?.icao, loaded.destination?.icao)
+                    .collect { (depVisits, destVisits) ->
+                        _state.update { current ->
+                            if (current == null || current.route != route) {
+                                current
+                            } else {
+                                current.copy(
+                                    detail = current.detail.copy(
+                                        departureVisits = depVisits,
+                                        destinationVisits = destVisits,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+            }
             val withRunways = loader.withRunways(loaded)
-            _state.value = RouteDetailPaneState(route, withRunways)
-            _state.value = RouteDetailPaneState(route, loader.withWeather(withRunways))
+            _state.update { current ->
+                if (current == null || current.route != route) {
+                    current
+                } else {
+                    current.copy(
+                        detail = withRunways.copy(
+                            departureVisits = current.detail.departureVisits,
+                            destinationVisits = current.detail.destinationVisits,
+                        ),
+                    )
+                }
+            }
+            val withWeather = loader.withWeather(withRunways)
+            _state.update { current ->
+                if (current == null || current.route != route) {
+                    current
+                } else {
+                    current.copy(
+                        detail = withWeather.copy(
+                            departureVisits = current.detail.departureVisits,
+                            destinationVisits = current.detail.destinationVisits,
+                        ),
+                    )
+                }
+            }
         }
     }
 

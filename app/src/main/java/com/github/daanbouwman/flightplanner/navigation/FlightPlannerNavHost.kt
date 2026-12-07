@@ -169,9 +169,7 @@ fun FlightPlannerNavHost(
                                     departureIcao = detail.departureIcao,
                                     destinationIcao = detail.destinationIcao,
                                     aircraftId = detail.aircraftId,
-                                    distanceNm = detail.distanceNm,
                                 )
-                                true
                             },
                             onOpenAirport = { airport -> navController.navigateToAirportDetail(airport.id) },
                             onFlyNextLeg = { destination, aircraft ->
@@ -187,6 +185,7 @@ fun FlightPlannerNavHost(
                                         distanceNm = detail.distanceNm,
                                         alreadyFlown = false,
                                     ),
+                                    singleTop = false,
                                 )
                             },
                             onOpenImmersiveGlobe = if (globeAvailable) {
@@ -459,8 +458,11 @@ fun NavHostController.navigateToTopLevel(destination: TopLevelDestination) {
     }
 }
 
-private fun NavHostController.navigateToDetail(detail: Destination.RouteDetail) {
-    navigate(detail) { launchSingleTop = true }
+private fun NavHostController.navigateToDetail(
+    detail: Destination.RouteDetail,
+    singleTop: Boolean = true,
+) {
+    navigate(detail) { launchSingleTop = singleTop }
 }
 
 /** "Show me this on the globe", from the route detail’s app bar. */

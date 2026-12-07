@@ -210,12 +210,13 @@ class RouteDetailPaneViewModelTest {
         gates: Map<String, CompletableDeferred<Unit>> = emptyMap(),
         airports: AirportRepository = GatedAirportRepository(listOf(eham, kjfk, egll), gates),
         weather: WeatherRepository = NoWeather,
+        logbook: LogbookRepository = EmptyPaneLogbook,
         remembered: MutableList<Destination.RouteDetail> = mutableListOf(),
     ) = RouteDetailPaneViewModel(
         loader = RouteDetailLoader(
             airportRepository = airports,
             fleetRepository = PaneFleetRepository(listOf(boeing)),
-            logbookRepository = EmptyPaneLogbook,
+            logbookRepository = logbook,
             worldOutlineLoader = { WorldOutline.Empty },
             weatherRepository = weather,
         ),
@@ -383,4 +384,49 @@ class RouteDetailPaneViewModelTest {
         advanceUntilIdle()
         model.state.value.shouldNotBeNull().detail.departure shouldBe eham
     }
+
+    @Test
+    fun `visit counts stay current after logbook edits and survive late runway and weather loads`() =
+        runTest(dispatcher) {
+            val visits = MutableStateFlow(mapOf("EHAM" to 2, "KJFK" to 1))
+            val runwayGate = CompletableDeferred<Unit>()
+            val weatherGate = CompletableDeferred<Unit>()
+            val reactiveLogbook = object : LogbookRepository by EmptyPaneLogbook {
+                override fun observeVisitCount(icao: String): Flow<Int> =
+                    kotlinx.coroutines.flow.flow {
+                        visits.collect { emit(it[icao] ?: 0) }
+                    }
+            }
+            val model = viewModel(
+                airports = GatedAirportRepository(
+                    airports = listOf(eham, kjfk, egll),
+                    runwayGate = runwayGate,
+                ),
+                weather = GatedWeatherRepository(
+                    reports = mapOf("EHAM" to metar("EHAM")),
+                    gate = weatherGate,
+                ),
+                logbook = reactiveLogbook,
+            )
+
+            model.select(toKennedy)
+            advanceUntilIdle()
+            model.state.value.shouldNotBeNull().detail.departureVisits shouldBe 2
+            model.state.value.shouldNotBeNull().detail.destinationVisits shouldBe 1
+
+            // Delete another EHAM flight while runways & weather are still in flight.
+            visits.value = mapOf("EHAM" to 1, "KJFK" to 3)
+            advanceUntilIdle()
+            model.state.value.shouldNotBeNull().detail.departureVisits shouldBe 1
+            model.state.value.shouldNotBeNull().detail.destinationVisits shouldBe 3
+
+            // Completing runways and weather must not overwrite the updated counts.
+            runwayGate.complete(Unit)
+            weatherGate.complete(Unit)
+            advanceUntilIdle()
+            val settled = model.state.value.shouldNotBeNull().detail
+            settled.departureVisits shouldBe 1
+            settled.destinationVisits shouldBe 3
+            settled.departureMetar.shouldNotBeNull()
+        }
 }

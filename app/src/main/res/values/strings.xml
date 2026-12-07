@@ -575,8 +575,8 @@
     <string name="route_detail_simbrief_needs_icao">SimBrief needs real ICAO codes, and one of these fields has none.</string>
     <!-- Shown when nothing on the phone can open a link. -->
     <string name="route_detail_no_app">No app on this phone can open that.</string>
-    <!-- Shown when the route has left the list, so marking it flown has no undo. -->
-    <string name="route_detail_mark_flown_unavailable">Generate this route again to mark it flown.</string>
+    <!-- Shown when logging the flight from route detail fails; the button stays retryable. -->
+    <string name="route_detail_mark_flown_failed">Could not log flight. Try again.</string>
 
     <!-- Airports browse (E1) -->
     <string name="airports_title">Airports</string>
@@ -592,8 +592,8 @@
     <string name="airport_detail_not_found_title">Airport not found</string>
     <string name="airport_detail_not_found_message">This airport may have been removed from the dataset.</string>
     <string name="airport_detail_fly_from_here">Fly from here</string>
-    <!-- Transition altitude in feet; always shown in ft matching flight-level conventions. -->
-    <string name="airport_detail_transition_altitude">TA %1$s ft</string>
+    <!-- Country-level typical transition altitude in feet; always shown in ft matching flight-level conventions. -->
+    <string name="airport_detail_transition_altitude">Typical TA %1$s ft</string>
     <!--
         Spoken for the runway diagram, which draws nothing a screen reader can
         read. %1$d is the number of ends drawn, %2$s their idents, comma-separated.

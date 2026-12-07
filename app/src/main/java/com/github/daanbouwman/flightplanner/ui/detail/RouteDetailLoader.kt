@@ -12,7 +12,11 @@ import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.ui.runCatchingCancellable
 import com.github.daanbouwman.flightplanner.weather.WeatherRepository
 import com.github.daanbouwman.flightplanner.world.WorldOutlineLoader
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -106,6 +110,20 @@ class RouteDetailLoader @Inject constructor(
             requiredRunwayFt = aircraft?.requiredRunwayFt ?: 0,
             loading = false,
         )
+    }
+
+    /**
+     * Live visit counts for both route endpoints so deleting or logging flights
+     * elsewhere (for instance in an adjacent pane on a wide screen) updates the
+     * detail view without re-selecting the route.
+     */
+    fun observeVisitCounts(
+        departureIcao: String?,
+        destinationIcao: String?,
+    ): Flow<Pair<Int, Int>> {
+        val depFlow = departureIcao?.let { logbookRepository.observeVisitCount(it) } ?: flowOf(0)
+        val destFlow = destinationIcao?.let { logbookRepository.observeVisitCount(it) } ?: flowOf(0)
+        return combine(depFlow, destFlow, ::Pair).distinctUntilChanged()
     }
 
     /**

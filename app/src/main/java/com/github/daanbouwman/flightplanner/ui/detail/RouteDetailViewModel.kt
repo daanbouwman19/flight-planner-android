@@ -17,6 +17,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -118,9 +119,28 @@ class RouteDetailViewModel internal constructor(
         viewModelScope.launch {
             val loaded = loader.load(route)
             _state.value = loaded
+            launch {
+                loader.observeVisitCounts(loaded.departure?.icao, loaded.destination?.icao)
+                    .collect { (depVisits, destVisits) ->
+                        _state.update { current ->
+                            current.copy(departureVisits = depVisits, destinationVisits = destVisits)
+                        }
+                    }
+            }
             val withRunways = loader.withRunways(loaded)
-            _state.value = withRunways
-            _state.value = loader.withWeather(withRunways)
+            _state.update { current ->
+                withRunways.copy(
+                    departureVisits = current.departureVisits,
+                    destinationVisits = current.destinationVisits,
+                )
+            }
+            val withWeather = loader.withWeather(withRunways)
+            _state.update { current ->
+                withWeather.copy(
+                    departureVisits = current.departureVisits,
+                    destinationVisits = current.destinationVisits,
+                )
+            }
         }
     }
 }

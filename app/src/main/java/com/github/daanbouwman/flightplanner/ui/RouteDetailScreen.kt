@@ -133,7 +133,7 @@ fun RouteDetailScreen(
      * list there is nothing to remove and nothing to offer an undo on, so the
      * action says so instead of logging a flight the user cannot retract.
      */
-    onMarkFlown: () -> Boolean = { false },
+    onMarkFlown: suspend () -> Boolean = { false },
     onOpenAirport: (Airport) -> Unit = {},
     onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
     onFlyReturnLeg: (() -> Unit)? = null,

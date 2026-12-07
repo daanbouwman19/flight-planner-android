@@ -73,7 +73,7 @@ import com.github.daanbouwman.flightplanner.ui.chrome.rememberContentInsets
 fun RouteDetailPane(
     state: RouteDetailPaneState?,
     snackbarHostState: SnackbarHostState,
-    onMarkFlown: (Destination.RouteDetail) -> Boolean,
+    onMarkFlown: suspend (Destination.RouteDetail) -> Boolean,
     onFlownConfirmed: () -> Unit,
     onOpenAirport: (Airport) -> Unit,
     modifier: Modifier = Modifier,
@@ -153,7 +153,7 @@ private fun RouteDetailPaneContent(
     state: RouteDetailPaneState?,
     contentPadding: PaddingValues,
     snackbarHostState: SnackbarHostState,
-    onMarkFlown: (Destination.RouteDetail) -> Boolean,
+    onMarkFlown: suspend (Destination.RouteDetail) -> Boolean,
     onFlownConfirmed: () -> Unit,
     onOpenAirport: (Airport) -> Unit,
     alreadyFlown: Boolean,

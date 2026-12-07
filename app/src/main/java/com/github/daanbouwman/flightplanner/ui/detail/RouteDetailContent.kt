@@ -97,6 +97,7 @@ import com.github.daanbouwman.flightplanner.ui.chrome.sharedRouteElement
 import com.github.daanbouwman.flightplanner.ui.coordinates
 import com.github.daanbouwman.flightplanner.ui.distanceText
 import com.github.daanbouwman.flightplanner.ui.lengthText
+import com.github.daanbouwman.flightplanner.ui.runCatchingCancellable
 import com.github.daanbouwman.flightplanner.ui.runwayDimensionsText
 import com.github.daanbouwman.flightplanner.ui.speedText
 import com.github.daanbouwman.flightplanner.ui.temperatureText
@@ -126,7 +127,7 @@ import kotlinx.coroutines.withContext
 fun RouteDetailContent(
     route: Destination.RouteDetail,
     state: RouteDetailUiState,
-    onMarkFlown: () -> Boolean,
+    onMarkFlown: suspend () -> Boolean,
     onFlownConfirmed: () -> Unit,
     snackbarHostState: SnackbarHostState,
     onOpenAirport: (Airport) -> Unit,
@@ -1182,7 +1183,7 @@ private fun MetarFlightRulesChip(rules: FlightRules?) {
 @Composable
 private fun ActionsBlock(
     state: RouteDetailUiState,
-    onMarkFlown: () -> Boolean,
+    onMarkFlown: suspend () -> Boolean,
     onFlownConfirmed: () -> Unit,
     snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
@@ -1226,7 +1227,8 @@ private fun ActionsBlock(
     var flownState by rememberSaveable(alreadyFlown) {
         mutableStateOf(if (alreadyFlown) FlownState.AlreadyFlown else FlownState.NotMarked)
     }
-    val unavailable = stringResource(R.string.route_detail_mark_flown_unavailable)
+    var markingFlown by remember { mutableStateOf(false) }
+    val markFlownFailed = stringResource(R.string.route_detail_mark_flown_failed)
     val needsIcao = stringResource(R.string.route_detail_simbrief_needs_icao)
     val copyLabel = stringResource(R.string.route_detail_action_copy)
     val shareTitle = stringResource(R.string.route_detail_action_share_title)
@@ -1257,16 +1259,26 @@ private fun ActionsBlock(
     ) {
         MarkFlownButton(
             marked = flownState != FlownState.NotMarked,
+            inFlight = markingFlown,
             onClick = {
-                if (onMarkFlown()) {
-                    // The one haptic on this screen. A commitment landed —
-                    // everything else here is browsing or handing the route to
-                    // another app, and a phone that buzzes at those is a phone
-                    // whose buzz stops meaning anything.
-                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                    flownState = FlownState.JustConfirmed
-                } else {
-                    scope.launch { snackbarHostState.showSnackbar(unavailable) }
+                if (markingFlown) return@MarkFlownButton
+                markingFlown = true
+                scope.launch {
+                    val logged = try {
+                        onMarkFlown()
+                    } finally {
+                        markingFlown = false
+                    }
+                    if (logged) {
+                        // The one haptic on this screen. A commitment landed —
+                        // everything else here is browsing or handing the route to
+                        // another app, and a phone that buzzes at those is a phone
+                        // whose buzz stops meaning anything.
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        flownState = FlownState.JustConfirmed
+                    } else {
+                        snackbarHostState.showSnackbar(markFlownFailed)
+                    }
                 }
             },
         )
@@ -1334,7 +1346,7 @@ private fun ActionsBlock(
                             unitSystem = unitSystem,
                         )
                         scope.launch {
-                            val uri = runCatching {
+                            val uri = runCatchingCancellable {
                                 withContext(Dispatchers.IO) {
                                     val bitmap = RouteCardImageRenderer.renderBitmap(spec, palette)
                                     try {
@@ -1380,17 +1392,19 @@ private enum class FlownState { NotMarked, AlreadyFlown, JustConfirmed }
 /**
  * Mark as flown, and the state after it.
  *
- * It stays tappable when the route has left the list, so that tapping can say
- * *why* — a button that is merely grey answers nothing, and "generate this route
- * again" is something the user can act on. Once marked it is disabled, which is
- * the desktop popup's behaviour and is true for the half-second before the screen
- * hands back to the list.
+ * It stays tappable if a write fails so the user can retry. While a write is
+ * in flight it is disabled to prevent duplicate submissions, and once marked
+ * it stays disabled for the half-second before the screen hands back.
  */
 @Composable
-private fun MarkFlownButton(marked: Boolean, onClick: () -> Unit) {
+private fun MarkFlownButton(
+    marked: Boolean,
+    inFlight: Boolean,
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick,
-        enabled = !marked,
+        enabled = !marked && !inFlight,
     ) {
         Text(
             stringResource(

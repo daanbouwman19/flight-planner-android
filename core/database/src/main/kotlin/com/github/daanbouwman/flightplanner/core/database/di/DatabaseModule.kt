@@ -12,7 +12,9 @@ import com.github.daanbouwman.flightplanner.core.database.airport.RunwayDao
 import com.github.daanbouwman.flightplanner.core.database.user.AircraftDao
 import com.github.daanbouwman.flightplanner.core.database.user.FlightLogDao
 import com.github.daanbouwman.flightplanner.core.database.user.MetarCacheDao
+import com.github.daanbouwman.flightplanner.core.database.user.RoomUserTransactionRunner
 import com.github.daanbouwman.flightplanner.core.database.user.UserDatabase
+import com.github.daanbouwman.flightplanner.core.database.user.UserTransactionRunner
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -89,4 +91,7 @@ object DatabaseModule {
     @Provides fun provideFlightLogDao(db: UserDatabase): FlightLogDao = db.flightLogDao()
 
     @Provides fun provideMetarCacheDao(db: UserDatabase): MetarCacheDao = db.metarCacheDao()
+
+    @Provides
+    fun provideUserTransactionRunner(db: UserDatabase): UserTransactionRunner = RoomUserTransactionRunner(db)
 }

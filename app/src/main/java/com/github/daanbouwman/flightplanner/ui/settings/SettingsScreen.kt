@@ -3,8 +3,6 @@ package com.github.daanbouwman.flightplanner.ui.settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -21,7 +19,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,9 +58,10 @@ import com.github.daanbouwman.flightplanner.feature.globe.GlobeStatus
 import com.github.daanbouwman.flightplanner.feature.globe.ui.rememberGlobeStatus
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
-import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 import com.github.daanbouwman.flightplanner.core.designsystem.components.DevicePreviews
 import com.github.daanbouwman.flightplanner.core.designsystem.components.LightDarkPreview
+import com.github.daanbouwman.flightplanner.core.designsystem.components.ModeOption
+import com.github.daanbouwman.flightplanner.core.designsystem.components.ModeSelector
 import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
 import com.github.daanbouwman.flightplanner.settings.AppSettings
 import com.github.daanbouwman.flightplanner.settings.UnitSystem
@@ -641,12 +639,19 @@ private fun SwitchRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MinDistanceRow(
     selectedNm: Int,
     onSelect: (Int) -> Unit,
 ) {
+    val anyLabel = stringResource(R.string.settings_min_distance_any)
+    val options = AppSettings.MIN_DISTANCE_PRESETS.map { presetNm ->
+        ModeOption(
+            label = if (presetNm == 0) anyLabel else distanceText(presetNm),
+            useChartFigures = presetNm != 0,
+        )
+    }
+    val selectedIndex = AppSettings.MIN_DISTANCE_PRESETS.indexOf(selectedNm).coerceAtLeast(0)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -661,27 +666,11 @@ private fun MinDistanceRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            AppSettings.MIN_DISTANCE_PRESETS.forEach { presetNm ->
-                FilterChip(
-                    selected = selectedNm == presetNm,
-                    onClick = { onSelect(presetNm) },
-                    label = {
-                        if (presetNm == 0) {
-                            Text(text = stringResource(R.string.settings_min_distance_any))
-                        } else {
-                            Text(
-                                text = distanceText(presetNm),
-                                style = MaterialTheme.typography.labelLarge.asChartFigure(),
-                            )
-                        }
-                    },
-                )
-            }
-        }
+        ModeSelector(
+            options = options,
+            selectedIndex = selectedIndex,
+            onSelect = { index -> onSelect(AppSettings.MIN_DISTANCE_PRESETS[index]) },
+        )
     }
 }
 
