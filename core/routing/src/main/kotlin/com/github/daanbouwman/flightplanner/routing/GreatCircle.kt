@@ -76,6 +76,21 @@ object GreatCircle {
     }
 
     /**
+     * Pre-computes a conservative Haversine `a` lower bound for a minimum leg distance.
+     *
+     * Uses `minDistanceNm - 0.5f` so rounding near the threshold never falsely rejects a
+     * qualifying airport; candidates at or above the bound are checked against rounded [distanceNm].
+     */
+    fun minThresholdFor(minDistanceNm: Int): Float {
+        val floorNm = (minDistanceNm.toFloat() - 0.5f).coerceAtLeast(0.0f)
+        if (floorNm <= 0.0f) return 0.0f
+        if (floorNm >= MAX_DISTANCE_NM) return 1.0f
+        val halfAngle = floorNm / EARTH_RADIUS_NM / 2.0f
+        val s = sin(halfAngle)
+        return s * s
+    }
+
+    /**
      * Haversine `a` between two slots of [index], using their cached sines and
      * cosines so the inner loop performs no trigonometry at all.
      *

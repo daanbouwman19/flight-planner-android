@@ -57,7 +57,10 @@ import kotlin.test.Test
  * destination search is a genuine distance test and a fixture of airports at
  * (0,0), (0,1), (0,2) exercises none of it.
  */
-private data class Fixture(val airports: List<Airport>) {
+private data class Fixture(
+    val airports: List<Airport>,
+    val scheduledIds: Set<Int> = emptySet(),
+) {
 
     val index: AirportIndex = AirportIndexBuilder(airports.size).apply {
         airports.forEach { airport ->
@@ -69,9 +72,10 @@ private data class Fixture(val airports: List<Airport>) {
                 longestRunway = airport.longestRunwayFt,
                 packedFlags = AirportIndex.packFlags(
                     hasIcao = airport.hasIcaoCode,
-                    hardSurface = true,
+                    hardSurface = airport.hasHardSurface,
                     lighting = true,
                     sizeClass = airport.sizeClass,
+                    scheduledService = airport.id in scheduledIds,
                 ),
             )
         }
@@ -86,6 +90,7 @@ private fun airport(
     lon: Double,
     runway: Int,
     hasIcaoCode: Boolean = true,
+    hasHardSurface: Boolean = true,
 ) = Airport(
     id = id,
     icao = icao,
@@ -98,7 +103,7 @@ private fun airport(
     sizeClass = AirportSizeClass.LARGE,
     longestRunwayFt = runway,
     runwayCount = 2,
-    hasHardSurface = true,
+    hasHardSurface = hasHardSurface,
     hasIcaoCode = hasIcaoCode,
 )
 
@@ -119,6 +124,15 @@ private val fixture = Fixture(
  */
 private val icaoMixedFixture = Fixture(
     fixture.airports + airport(6, "EH99", "Hilversum", 52.18, 5.19, 12000, hasIcaoCode = false),
+)
+
+private val surfaceMixedFixture = Fixture(
+    fixture.airports + airport(7, "EHST", "Texel", 53.11, 4.83, 12000, hasHardSurface = false),
+)
+
+private val scheduledMixedFixture = Fixture(
+    airports = fixture.airports + airport(8, "EHLE", "Lelystad", 52.46, 5.53, 12000),
+    scheduledIds = setOf(1, 2, 3, 4, 5),
 )
 
 private fun spec(id: Int, code: String, range: Int, flown: Boolean = false) = AircraftSpec(
@@ -265,6 +279,9 @@ private class FakeSettingsRepository(initial: AppSettings? = AppSettings()) : Se
     override fun setDynamicColour(enabled: Boolean) = update { it.copy(dynamicColour = enabled) }
     override fun setUnitSystem(system: UnitSystem) = update { it.copy(unitSystem = system) }
     override fun setIcaoOnly(enabled: Boolean) = update { it.copy(icaoOnly = enabled) }
+    override fun setRequireHardSurface(enabled: Boolean) = update { it.copy(requireHardSurface = enabled) }
+    override fun setScheduledServiceOnly(enabled: Boolean) = update { it.copy(scheduledServiceOnly = enabled) }
+    override fun setMinDistanceNm(distanceNm: Int) = update { it.copy(minDistanceNm = distanceNm.coerceAtLeast(0)) }
     override fun setWeatherProvider(provider: WeatherProvider) = update { it.copy(weatherProvider = provider) }
     override fun setAvwxApiKey(key: String?) = update { it.copy(avwxApiKey = key) }
 }
@@ -412,6 +429,82 @@ class PlanViewModelTest {
             (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
             afterToggle.routes.none { it.departure.id == 6 || it.destination.id == 6 } shouldBe true
             afterToggle.routes.all { it.departure.hasIcaoCode && it.destination.hasIcaoCode } shouldBe true
+        }
+    }
+
+    @Test
+    fun `enabling hard-surface-only in settings regenerates live and excludes soft-surface strips`() {
+        val settingsRepository = FakeSettingsRepository()
+        planTest(
+            index = surfaceMixedFixture.index,
+            airports = FakeAirportRepository(surfaceMixedFixture),
+            settingsRepository = settingsRepository,
+        ) { model ->
+            val seenBefore = buildSet {
+                repeat(3) {
+                    model.generate()
+                    advanceUntilIdle()
+                    model.uiState.value.routes.forEach { add(it.departure.id); add(it.destination.id) }
+                }
+            }
+            (7 in seenBefore) shouldBe true
+
+            val beforeToggle = model.uiState.value.routes
+            settingsRepository.setRequireHardSurface(true)
+            advanceUntilIdle()
+
+            val afterToggle = model.uiState.value
+            afterToggle.status shouldBe PlanStatus.Ready
+            (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
+            afterToggle.routes.none { it.departure.id == 7 || it.destination.id == 7 } shouldBe true
+            afterToggle.routes.all { it.departure.hasHardSurface && it.destination.hasHardSurface } shouldBe true
+        }
+    }
+
+    @Test
+    fun `enabling scheduled-service-only in settings regenerates live and excludes non-scheduled airports`() {
+        val settingsRepository = FakeSettingsRepository()
+        planTest(
+            index = scheduledMixedFixture.index,
+            airports = FakeAirportRepository(scheduledMixedFixture),
+            settingsRepository = settingsRepository,
+        ) { model ->
+            val seenBefore = buildSet {
+                repeat(3) {
+                    model.generate()
+                    advanceUntilIdle()
+                    model.uiState.value.routes.forEach { add(it.departure.id); add(it.destination.id) }
+                }
+            }
+            (8 in seenBefore) shouldBe true
+
+            val beforeToggle = model.uiState.value.routes
+            settingsRepository.setScheduledServiceOnly(true)
+            advanceUntilIdle()
+
+            val afterToggle = model.uiState.value
+            afterToggle.status shouldBe PlanStatus.Ready
+            (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
+            afterToggle.routes.none { it.departure.id == 8 || it.destination.id == 8 } shouldBe true
+        }
+    }
+
+    @Test
+    fun `setting a minimum leg distance in settings regenerates live and honours the floor`() {
+        val settingsRepository = FakeSettingsRepository()
+        planTest(settingsRepository = settingsRepository) { model ->
+            val seenShortBefore = model.uiState.value.routes.any { it.distanceNm < 250 }
+            seenShortBefore shouldBe true
+
+            val beforeToggle = model.uiState.value.routes
+            settingsRepository.setMinDistanceNm(250)
+            advanceUntilIdle()
+
+            val afterToggle = model.uiState.value
+            afterToggle.status shouldBe PlanStatus.Ready
+            (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
+            afterToggle.routes.isNotEmpty() shouldBe true
+            afterToggle.routes.all { it.distanceNm >= 250 } shouldBe true
         }
     }
 

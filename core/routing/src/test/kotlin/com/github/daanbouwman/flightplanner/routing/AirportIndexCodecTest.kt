@@ -107,6 +107,13 @@ class AirportIndexCodecTest {
         shouldThrow<IllegalStateException> { AirportIndexCodec.decode(bytes) }
     }
 
+    @Test
+    fun `a version 2 blob without scheduled-service bits is rejected`() {
+        val bytes = AirportIndexCodec.encode(randomWorld(100, seed = 78))
+        bytes[4] = 2
+        shouldThrow<IllegalStateException> { AirportIndexCodec.decode(bytes) }
+    }
+
     /**
      * The count is read off the wire, and the size check that guards the rest
      * of the decode used to compute `count * 60` in `Int`. Past ~35 million

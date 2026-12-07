@@ -321,6 +321,13 @@
     <string name="settings_airports">AIRPORTS</string>
     <string name="settings_icao_only">Only ICAO airports</string>
     <string name="settings_icao_only_detail">Hides small strips identified only by a local code, in generated routes.</string>
+    <string name="settings_hard_surface_only">Hard-surface runways only</string>
+    <string name="settings_hard_surface_only_detail">Excludes grass, gravel and turf strips from generated routes.</string>
+    <string name="settings_scheduled_service_only">Scheduled service airports only</string>
+    <string name="settings_scheduled_service_only_detail">Limits generated routes to airports with commercial airline service.</string>
+    <string name="settings_min_distance">Minimum leg distance</string>
+    <string name="settings_min_distance_detail">Skips short hops below this distance when generating routes.</string>
+    <string name="settings_min_distance_any">Any</string>
 
     <string name="settings_weather">WEATHER</string>
     <string name="settings_weather_provider_noaa">NOAA</string>

@@ -80,6 +80,9 @@ private class FakeSettingsRepository(initial: AppSettings) : SettingsRepository 
     override fun setDynamicColour(enabled: Boolean) = Unit
     override fun setUnitSystem(system: UnitSystem) = Unit
     override fun setIcaoOnly(enabled: Boolean) = Unit
+    override fun setRequireHardSurface(enabled: Boolean) = Unit
+    override fun setScheduledServiceOnly(enabled: Boolean) = Unit
+    override fun setMinDistanceNm(distanceNm: Int) = Unit
     override fun setWeatherProvider(provider: WeatherProvider) = update { it.copy(weatherProvider = provider) }
     override fun setAvwxApiKey(key: String?) = update { it.copy(avwxApiKey = key) }
 }

@@ -3,6 +3,8 @@ package com.github.daanbouwman.flightplanner.ui.settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,6 +21,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,12 +61,14 @@ import com.github.daanbouwman.flightplanner.feature.globe.GlobeStatus
 import com.github.daanbouwman.flightplanner.feature.globe.ui.rememberGlobeStatus
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
+import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 import com.github.daanbouwman.flightplanner.core.designsystem.components.DevicePreviews
 import com.github.daanbouwman.flightplanner.core.designsystem.components.LightDarkPreview
 import com.github.daanbouwman.flightplanner.settings.AppSettings
 import com.github.daanbouwman.flightplanner.settings.UnitSystem
 import com.github.daanbouwman.flightplanner.settings.WeatherProvider
 import com.github.daanbouwman.flightplanner.ui.asFigure
+import com.github.daanbouwman.flightplanner.ui.distanceText
 import com.github.daanbouwman.flightplanner.ui.detail.rememberRouteActionLauncher
 
 /**
@@ -103,6 +109,9 @@ fun SettingsScreen(
         onDynamicColour = viewModel::setDynamicColour,
         onUnitSystem = viewModel::setUnitSystem,
         onIcaoOnly = viewModel::setIcaoOnly,
+        onRequireHardSurface = viewModel::setRequireHardSurface,
+        onScheduledServiceOnly = viewModel::setScheduledServiceOnly,
+        onMinDistanceNm = viewModel::setMinDistanceNm,
         onWeatherProvider = viewModel::setWeatherProvider,
         onAvwxApiKey = viewModel::setAvwxApiKey,
         modifier = modifier,
@@ -132,9 +141,13 @@ internal fun SettingsContent(
     onDynamicColour: (Boolean) -> Unit,
     onUnitSystem: (UnitSystem) -> Unit,
     onIcaoOnly: (Boolean) -> Unit,
+    onRequireHardSurface: (Boolean) -> Unit = {},
+    onScheduledServiceOnly: (Boolean) -> Unit = {},
+    onMinDistanceNm: (Int) -> Unit = {},
     onWeatherProvider: (WeatherProvider) -> Unit,
     onAvwxApiKey: (String?) -> Unit,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -159,7 +172,7 @@ internal fun SettingsContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(contentPadding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -232,6 +245,27 @@ internal fun SettingsContent(
                 checked = settings.icaoOnly,
                 enabled = true,
                 onCheckedChange = onIcaoOnly,
+            )
+
+            SwitchRow(
+                title = stringResource(R.string.settings_hard_surface_only),
+                detail = stringResource(R.string.settings_hard_surface_only_detail),
+                checked = settings.requireHardSurface,
+                enabled = true,
+                onCheckedChange = onRequireHardSurface,
+            )
+
+            SwitchRow(
+                title = stringResource(R.string.settings_scheduled_service_only),
+                detail = stringResource(R.string.settings_scheduled_service_only_detail),
+                checked = settings.scheduledServiceOnly,
+                enabled = true,
+                onCheckedChange = onScheduledServiceOnly,
+            )
+
+            MinDistanceRow(
+                selectedNm = settings.minDistanceNm,
+                onSelect = onMinDistanceNm,
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -557,6 +591,50 @@ private fun SwitchRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MinDistanceRow(
+    selectedNm: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column {
+            Text(text = stringResource(R.string.settings_min_distance), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = stringResource(R.string.settings_min_distance_detail),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AppSettings.MIN_DISTANCE_PRESETS.forEach { presetNm ->
+                FilterChip(
+                    selected = selectedNm == presetNm,
+                    onClick = { onSelect(presetNm) },
+                    label = {
+                        if (presetNm == 0) {
+                            Text(text = stringResource(R.string.settings_min_distance_any))
+                        } else {
+                            Text(
+                                text = distanceText(presetNm),
+                                style = MaterialTheme.typography.labelLarge.asChartFigure(),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
 /** The label and the one-line explanation each theme choice carries. */
 private val ThemeChoice.labelRes: Int
     get() = when (this) {
@@ -595,6 +673,9 @@ private fun SettingsPreview() {
             onDynamicColour = {},
             onUnitSystem = {},
             onIcaoOnly = {},
+            onRequireHardSurface = {},
+            onScheduledServiceOnly = {},
+            onMinDistanceNm = {},
             onWeatherProvider = {},
             onAvwxApiKey = {},
         )

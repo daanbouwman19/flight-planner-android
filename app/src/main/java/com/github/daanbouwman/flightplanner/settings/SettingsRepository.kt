@@ -6,13 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
 import com.github.daanbouwman.flightplanner.di.ApplicationScope
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -46,6 +46,20 @@ data class AppSettings(
      * correction to previous behaviour.
      */
     val icaoOnly: Boolean = false,
+    /**
+     * Restricts route generation to airports with at least one hard-surface runway
+     * (asphalt, concrete, paved).
+     */
+    val requireHardSurface: Boolean = false,
+    /**
+     * Restricts route generation to airports flagged as having scheduled commercial
+     * airline service in OurAirports.
+     */
+    val scheduledServiceOnly: Boolean = false,
+    /**
+     * Minimum leg distance in nautical miles, or 0 for no minimum floor.
+     */
+    val minDistanceNm: Int = 0,
     /** Which service resolves METAR/flight-rules data. See [WeatherProvider]. */
     val weatherProvider: WeatherProvider = WeatherProvider.NOAA,
     /**
@@ -54,7 +68,12 @@ data class AppSettings(
      * with no key must read as "no weather", not silently fall back.
      */
     val avwxApiKey: String? = null,
-)
+) {
+    companion object {
+        /** Quick-pick minimum leg distances in nautical miles (`0` = no floor). */
+        val MIN_DISTANCE_PRESETS: List<Int> = listOf(0, 50, 100, 250, 500)
+    }
+}
 
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -78,6 +97,9 @@ interface SettingsRepository {
     fun setDynamicColour(enabled: Boolean)
     fun setUnitSystem(system: UnitSystem)
     fun setIcaoOnly(enabled: Boolean)
+    fun setRequireHardSurface(enabled: Boolean)
+    fun setScheduledServiceOnly(enabled: Boolean)
+    fun setMinDistanceNm(distanceNm: Int)
     fun setWeatherProvider(provider: WeatherProvider)
     /** A blank or null [key] clears the stored value. */
     fun setAvwxApiKey(key: String?)
@@ -104,6 +126,9 @@ internal class DefaultSettingsRepository @Inject constructor(
                 dynamicColour = preferences[DYNAMIC_COLOUR] ?: true,
                 unitSystem = preferences[UNIT_SYSTEM]?.let(::unitSystemOf) ?: UnitSystem.AVIATION,
                 icaoOnly = preferences[ICAO_ONLY] ?: false,
+                requireHardSurface = preferences[REQUIRE_HARD_SURFACE] ?: false,
+                scheduledServiceOnly = preferences[SCHEDULED_SERVICE_ONLY] ?: false,
+                minDistanceNm = (preferences[MIN_DISTANCE_NM] ?: 0).coerceAtLeast(0),
                 weatherProvider = preferences[WEATHER_PROVIDER]?.let(::weatherProviderOf) ?: WeatherProvider.NOAA,
                 avwxApiKey = preferences[AVWX_API_KEY],
             )
@@ -124,6 +149,18 @@ internal class DefaultSettingsRepository @Inject constructor(
 
     override fun setIcaoOnly(enabled: Boolean) {
         scope.launch { store.edit { it[ICAO_ONLY] = enabled } }
+    }
+
+    override fun setRequireHardSurface(enabled: Boolean) {
+        scope.launch { store.edit { it[REQUIRE_HARD_SURFACE] = enabled } }
+    }
+
+    override fun setScheduledServiceOnly(enabled: Boolean) {
+        scope.launch { store.edit { it[SCHEDULED_SERVICE_ONLY] = enabled } }
+    }
+
+    override fun setMinDistanceNm(distanceNm: Int) {
+        scope.launch { store.edit { it[MIN_DISTANCE_NM] = distanceNm.coerceAtLeast(0) } }
     }
 
     override fun setWeatherProvider(provider: WeatherProvider) {
@@ -155,6 +192,9 @@ internal class DefaultSettingsRepository @Inject constructor(
         val DYNAMIC_COLOUR = booleanPreferencesKey("dynamic_colour")
         val UNIT_SYSTEM = stringPreferencesKey("unit_system")
         val ICAO_ONLY = booleanPreferencesKey("icao_only")
+        val REQUIRE_HARD_SURFACE = booleanPreferencesKey("require_hard_surface")
+        val SCHEDULED_SERVICE_ONLY = booleanPreferencesKey("scheduled_service_only")
+        val MIN_DISTANCE_NM = intPreferencesKey("min_distance_nm")
         val WEATHER_PROVIDER = stringPreferencesKey("weather_provider")
         val AVWX_API_KEY = stringPreferencesKey("avwx_api_key")
     }

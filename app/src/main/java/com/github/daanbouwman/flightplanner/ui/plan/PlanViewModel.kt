@@ -143,6 +143,13 @@ class PlanViewModel @Inject constructor(
         val generation: Long,
     )
 
+    private data class RouteFilters(
+        val icaoOnly: Boolean = false,
+        val requireHardSurface: Boolean = false,
+        val scheduledServiceOnly: Boolean = false,
+        val minDistanceNm: Int = 0,
+    )
+
     private val selection = MutableStateFlow(Selection())
 
     /**
@@ -325,22 +332,32 @@ class PlanViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             // Combined with the selection, rather than read at the point of
-            // generation, so toggling ICAO-only while Plan is open regenerates
-            // the list immediately — the same reactivity a mode change already
-            // gets from being folded into `selection` itself.
+            // generation, so toggling any routing filter while Plan is open
+            // regenerates the list immediately — the same reactivity a mode
+            // change already gets from being folded into `selection` itself.
             //
             // `filterNotNull` rather than defaulting the unloaded state to
-            // `false`: the repository's `settings` is `null` until the first
+            // defaults: the repository's `settings` is `null` until the first
             // DataStore read completes, and the Plan screen can compose before
-            // that read finishes. Defaulting through `?: false` would let
-            // `combine` fire once with the wrong value and then immediately
-            // again with the real one — a visible run-then-restart on cold
-            // start whenever the persisted value is `true`. Waiting for the
-            // real value costs nothing perceptible: it loads in parallel with
-            // the airport index, both well inside the splash's hold window.
-            val icaoOnly = settingsRepository.settings.filterNotNull().map { it.icaoOnly }.distinctUntilChanged()
-            combine(selection, icaoOnly) { sel, only -> sel to only }
-                .collectLatest { (sel, only) -> runSelection(sel, only) }
+            // that read finishes. Defaulting through defaults would let `combine`
+            // fire once with the wrong values and then immediately again with the
+            // real ones — a visible run-then-restart on cold start whenever a
+            // persisted filter is enabled. Waiting for the real value costs
+            // nothing perceptible: it loads in parallel with the airport index,
+            // both well inside the splash's hold window.
+            val routeFilters = settingsRepository.settings
+                .filterNotNull()
+                .map {
+                    RouteFilters(
+                        icaoOnly = it.icaoOnly,
+                        requireHardSurface = it.requireHardSurface,
+                        scheduledServiceOnly = it.scheduledServiceOnly,
+                        minDistanceNm = it.minDistanceNm,
+                    )
+                }
+                .distinctUntilChanged()
+            combine(selection, routeFilters) { sel, filters -> sel to filters }
+                .collectLatest { (sel, filters) -> runSelection(sel, filters) }
         }
         viewModelScope.launch {
             // Ranked search needs the name index, and building it is a full-table
@@ -757,7 +774,7 @@ class PlanViewModel @Inject constructor(
 
     // -------------------------------------------------------------- generation
 
-    private suspend fun runSelection(selected: Selection, icaoOnly: Boolean) {
+    private suspend fun runSelection(selected: Selection, filters: RouteFilters) {
         batch = null
         // Every path below empties the list, including the two early returns,
         // so the tick is unconditional: whatever the screen was scrolled to
@@ -779,7 +796,7 @@ class PlanViewModel @Inject constructor(
         routes.value = emptyList()
         status.value = PlanStatus.Generating
 
-        val prepared = prepare(selected, icaoOnly)
+        val prepared = prepare(selected, filters)
         if (prepared == null) return
         batch = prepared
 
@@ -803,7 +820,7 @@ class PlanViewModel @Inject constructor(
         }
     }
 
-    private suspend fun prepare(selected: Selection, icaoOnly: Boolean): Batch? {
+    private suspend fun prepare(selected: Selection, filters: RouteFilters): Batch? {
         val index = runCatchingCancellable { indexProvider.get() }
             .onFailure { fail(it, PlanFailure.IndexUnavailable) }
             .getOrNull() ?: return null
@@ -862,7 +879,10 @@ class PlanViewModel @Inject constructor(
                 fleet = airframes,
                 amount = DEFAULT_ROUTE_BATCH,
                 lockedDepartureIcao = selected.lockedDeparture?.icao,
-                icaoOnly = icaoOnly,
+                minDistanceNm = filters.minDistanceNm.takeIf { it > 0 },
+                requireHardSurface = filters.requireHardSurface,
+                icaoOnly = filters.icaoOnly,
+                scheduledServiceOnly = filters.scheduledServiceOnly,
             ),
         )
     }

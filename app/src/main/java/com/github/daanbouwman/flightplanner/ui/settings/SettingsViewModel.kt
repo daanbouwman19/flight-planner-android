@@ -71,6 +71,12 @@ class SettingsViewModel @Inject constructor(
 
     fun setIcaoOnly(enabled: Boolean) = repository.setIcaoOnly(enabled)
 
+    fun setRequireHardSurface(enabled: Boolean) = repository.setRequireHardSurface(enabled)
+
+    fun setScheduledServiceOnly(enabled: Boolean) = repository.setScheduledServiceOnly(enabled)
+
+    fun setMinDistanceNm(distanceNm: Int) = repository.setMinDistanceNm(distanceNm)
+
     fun setWeatherProvider(provider: WeatherProvider) = repository.setWeatherProvider(provider)
 
     fun setAvwxApiKey(key: String?) = repository.setAvwxApiKey(key)

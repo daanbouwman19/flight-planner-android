@@ -38,6 +38,8 @@ data class RouteRequest(
     val requireHardSurface: Boolean = false,
     /** Restricts both ends to airports with a real ICAO code. */
     val icaoOnly: Boolean = false,
+    /** Restricts both ends to airports with scheduled commercial air service. */
+    val scheduledServiceOnly: Boolean = false,
 )
 
 /** A generated route. Slots refer to the [AirportIndex] it was generated from. */
@@ -169,7 +171,8 @@ class RouteGenerator(
         if (destination < 0) return null
 
         val distance = GreatCircle.distanceNm(index, departure, destination)
-        if (request.minDistanceNm != null && distance < request.minDistanceNm) return null
+        val minDist = request.minDistanceNm?.takeIf { it > 0 }
+        if (minDist != null && distance < minDist) return null
 
         return GeneratedRoute(
             aircraft = candidate.aircraft,
@@ -187,12 +190,13 @@ class RouteGenerator(
         if (start >= index.size) return null
 
         // Without extra filters the whole tail is eligible, so one draw suffices.
-        if (!request.requireHardSurface && !request.icaoOnly) {
+        if (!request.requireHardSurface && !request.icaoOnly && !request.scheduledServiceOnly) {
             return start + random.nextInt(index.size - start)
         }
 
-        // With filters, sample a bounded number of times before giving up. The
-        // eligible fraction is high in practice, so this converges quickly.
+        // With filters, sample a bounded number of times before giving up. Even with
+        // all three filters active together, 128 samples finds an eligible airport
+        // whenever one exists in reasonable density.
         repeat(FILTERED_DEPARTURE_ATTEMPTS) {
             val slot = start + random.nextInt(index.size - start)
             if (slot.satisfies(request)) return slot
@@ -237,6 +241,8 @@ class RouteGenerator(
         if (start >= index.size) return -1
 
         val eligibleCount = index.size - start
+        val minDist = request.minDistanceNm?.takeIf { it > 0 }
+        val minRejectThreshold = minDist?.let(GreatCircle::minThresholdFor) ?: 0f
 
         if (candidate.aircraft.rangeNm >= config.rejectionSamplingThresholdNm) {
             repeat(config.rejectionSamplingAttempts) {
@@ -244,14 +250,15 @@ class RouteGenerator(
                 if (slot != departureSlot &&
                     abs(index.latRad[departureSlot] - index.latRad[slot]) <= candidate.maxLatDeltaRad &&
                     GreatCircle.withinThreshold(index, departureSlot, slot, candidate.threshold) &&
-                    slot.satisfies(request)
+                    slot.satisfies(request) &&
+                    (minDist == null || meetsMinDistance(departureSlot, slot, minDist, minRejectThreshold))
                 ) {
                     return slot
                 }
             }
         }
 
-        return scanForDestination(candidate, departureSlot, request, random)
+        return scanForDestination(candidate, departureSlot, request, minDist, minRejectThreshold, random)
     }
 
     /** Latitude-band scan with reservoir sampling; allocation-free. */
@@ -259,6 +266,8 @@ class RouteGenerator(
         candidate: Candidate,
         departureSlot: Int,
         request: RouteRequest,
+        minDist: Int?,
+        minRejectThreshold: Float,
         random: Random,
     ): Int {
         val range = candidate.aircraft.rangeNm
@@ -290,7 +299,8 @@ class RouteGenerator(
             if (slot >= start &&
                 slot != departureSlot &&
                 GreatCircle.withinThreshold(index, departureSlot, slot, candidate.threshold) &&
-                slot.satisfies(request)
+                slot.satisfies(request) &&
+                (minDist == null || meetsMinDistance(departureSlot, slot, minDist, minRejectThreshold))
             ) {
                 // Reservoir sampling of size one: every qualifying slot has an
                 // equal chance without collecting them into a list first.
@@ -301,13 +311,26 @@ class RouteGenerator(
         return chosen
     }
 
+    private fun meetsMinDistance(
+        departureSlot: Int,
+        destinationSlot: Int,
+        minDistanceNm: Int,
+        minRejectThreshold: Float,
+    ): Boolean {
+        if (GreatCircle.cachedFactor(index, departureSlot, destinationSlot) < minRejectThreshold) {
+            return false
+        }
+        return GreatCircle.distanceNm(index, departureSlot, destinationSlot) >= minDistanceNm
+    }
+
     private fun Int.satisfies(request: RouteRequest): Boolean {
         if (request.icaoOnly && !index.hasIcaoCode(this)) return false
         if (request.requireHardSurface && !index.hasHardSurface(this)) return false
+        if (request.scheduledServiceOnly && !index.hasScheduledService(this)) return false
         return true
     }
 
     private companion object {
-        const val FILTERED_DEPARTURE_ATTEMPTS = 64
+        const val FILTERED_DEPARTURE_ATTEMPTS = 128
     }
 }

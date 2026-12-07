@@ -133,6 +133,8 @@ class AirportIndex internal constructor(
 
     fun hasLighting(slot: Int): Boolean = flags[slot] and FLAG_LIGHTING != 0
 
+    fun hasScheduledService(slot: Int): Boolean = flags[slot] and FLAG_SCHEDULED_SERVICE != 0
+
     fun sizeClass(slot: Int): AirportSizeClass = SIZE_CLASSES[(flags[slot] ushr SIZE_SHIFT) and 0b11]
 
     companion object {
@@ -140,6 +142,7 @@ class AirportIndex internal constructor(
         const val FLAG_HARD_SURFACE = 1 shl 1
         const val FLAG_LIGHTING = 1 shl 2
         const val SIZE_SHIFT = 3
+        const val FLAG_SCHEDULED_SERVICE = 1 shl 5
 
         private val SIZE_CLASSES = AirportSizeClass.entries.toTypedArray()
 
@@ -148,11 +151,13 @@ class AirportIndex internal constructor(
             hardSurface: Boolean,
             lighting: Boolean,
             sizeClass: AirportSizeClass,
+            scheduledService: Boolean = false,
         ): Int {
             var f = 0
             if (hasIcao) f = f or FLAG_HAS_ICAO
             if (hardSurface) f = f or FLAG_HARD_SURFACE
             if (lighting) f = f or FLAG_LIGHTING
+            if (scheduledService) f = f or FLAG_SCHEDULED_SERVICE
             return f or (sizeClass.ordinal shl SIZE_SHIFT)
         }
     }
