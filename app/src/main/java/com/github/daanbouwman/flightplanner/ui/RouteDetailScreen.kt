@@ -134,6 +134,7 @@ fun RouteDetailScreen(
      * action says so instead of logging a flight the user cannot retract.
      */
     onMarkFlown: suspend () -> Boolean = { false },
+    onFlownConfirmed: () -> Unit = onBack,
     onOpenAirport: (Airport) -> Unit = {},
     onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
     onFlyReturnLeg: (() -> Unit)? = null,
@@ -391,7 +392,7 @@ fun RouteDetailScreen(
                 route = route,
                 state = state,
                 onMarkFlown = onMarkFlown,
-                onFlownConfirmed = onBack,
+                onFlownConfirmed = onFlownConfirmed,
                 snackbarHostState = snackbarHostState,
                 onOpenAirport = onOpenAirport,
                 modifier = Modifier

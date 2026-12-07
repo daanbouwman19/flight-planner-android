@@ -171,6 +171,11 @@ fun FlightPlannerNavHost(
                                     aircraftId = detail.aircraftId,
                                 )
                             },
+                            onFlownConfirmed = {
+                                if (!navController.popBackStack(Destination.Plan, inclusive = false)) {
+                                    navController.popBackStack()
+                                }
+                            },
                             onOpenAirport = { airport -> navController.navigateToAirportDetail(airport.id) },
                             onFlyNextLeg = { destination, aircraft ->
                                 planViewModel.planNextLeg(destination, aircraft)

@@ -1048,7 +1048,7 @@ class PlanViewModelTest {
     }
 
     @Test
-    fun `markFlownRoute rejects unknown airports or aircraft without writing`() {
+    fun `markFlownRoute rejects unknown airports, same-airport legs, or unknown aircraft without writing`() {
         val logbook = FakeLogbookRepository()
         val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
         planTest(
@@ -1057,13 +1057,67 @@ class PlanViewModelTest {
             logbook = logbook,
         ) { model ->
             val okUnknownAirport = model.markFlownRoute("ZZZZ", "EGLL", aircraftId = 1)
+            val okSameAirport = model.markFlownRoute("EHAM", "EHAM", aircraftId = 1)
             val okUnknownAircraft = model.markFlownRoute("EHAM", "EGLL", aircraftId = 999)
             advanceUntilIdle()
 
             okUnknownAirport shouldBe false
+            okSameAirport shouldBe false
             okUnknownAircraft shouldBe false
             logbook.records shouldHaveSize 0
             fleet.byId(1)!!.flown shouldBe false
+        }
+    }
+
+    @Test
+    fun `undoMarkFlown does not restore card when the database reversal fails`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            val row = model.uiState.value.routes.first()
+            model.markFlown(row)
+            advanceUntilIdle()
+            (row in model.uiState.value.routes) shouldBe false
+
+            fleet.setFlownFailure = RuntimeException("transient failure")
+            model.undoMarkFlown()
+            advanceUntilIdle()
+            (row in model.uiState.value.routes) shouldBe false
+
+            // Undo slot stayed intact so retry succeeds and restores the card.
+            fleet.setFlownFailure = null
+            model.undoMarkFlown()
+            advanceUntilIdle()
+            (row in model.uiState.value.routes) shouldBe true
+            logbook.records shouldHaveSize 0
+            fleet.byId(1)!!.flown shouldBe false
+        }
+    }
+
+    @Test
+    fun `Not Flown appends exclude an aircraft logged as flown after the batch was prepared`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            model.setMode(PlanMode.NotFlown)
+            advanceUntilIdle()
+            val row = model.uiState.value.routes.first()
+            model.markFlown(row)
+            advanceUntilIdle()
+            val countAfterMark = model.uiState.value.routes.size
+
+            // The sole aircraft is now flown, so appending in Not Flown mode must not add it again.
+            model.loadMore()
+            advanceUntilIdle()
+            model.uiState.value.routes shouldHaveSize countAfterMark
         }
     }
 

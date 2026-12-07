@@ -453,9 +453,13 @@ private fun AvwxApiKeyField(stored: String, onCommit: (String) -> Unit, modifier
     // editing the store, or the clear button — reseats the draft. Typing does not
     // change `stored`, so it never clobbers an edit in progress.
     val textState = rememberTextFieldState(initialText = stored)
+    var appliedStored by rememberSaveable { mutableStateOf(stored) }
     LaunchedEffect(stored) {
-        if (textState.text.toString() != stored) {
-            textState.setTextAndPlaceCursorAtEnd(stored)
+        if (stored != appliedStored) {
+            appliedStored = stored
+            if (textState.text.toString() != stored) {
+                textState.setTextAndPlaceCursorAtEnd(stored)
+            }
         }
     }
     val draft = textState.text.toString()

@@ -13,6 +13,7 @@ import com.github.daanbouwman.flightplanner.ui.runCatchingCancellable
 import com.github.daanbouwman.flightplanner.weather.WeatherRepository
 import com.github.daanbouwman.flightplanner.world.WorldOutlineLoader
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -123,7 +124,11 @@ class RouteDetailLoader @Inject constructor(
     ): Flow<Pair<Int, Int>> {
         val depFlow = departureIcao?.let { logbookRepository.observeVisitCount(it) } ?: flowOf(0)
         val destFlow = destinationIcao?.let { logbookRepository.observeVisitCount(it) } ?: flowOf(0)
-        return combine(depFlow, destFlow, ::Pair).distinctUntilChanged()
+        return combine(depFlow, destFlow, ::Pair)
+            .distinctUntilChanged()
+            .catch { failure ->
+                Log.w(TAG, "Observing visit counts for $departureIcao/$destinationIcao failed", failure)
+            }
     }
 
     /**

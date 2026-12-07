@@ -429,4 +429,28 @@ class RouteDetailPaneViewModelTest {
             settled.destinationVisits shouldBe 3
             settled.departureMetar.shouldNotBeNull()
         }
+
+    @Test
+    fun `a failing visit-count observation does not crash or block runway and weather loads`() =
+        runTest(dispatcher) {
+            val failingLogbook = object : LogbookRepository by EmptyPaneLogbook {
+                override fun observeVisitCount(icao: String): Flow<Int> =
+                    kotlinx.coroutines.flow.flow {
+                        throw IOException("database locked")
+                    }
+            }
+            val model = viewModel(
+                weather = GatedWeatherRepository(reports = mapOf("EHAM" to metar("EHAM"))),
+                logbook = failingLogbook,
+            )
+
+            model.select(toKennedy)
+            advanceUntilIdle()
+
+            val settled = model.state.value.shouldNotBeNull().detail
+            settled.departure shouldBe eham
+            settled.destination shouldBe kjfk
+            settled.departureVisits shouldBe 0
+            settled.departureMetar.shouldNotBeNull()
+        }
 }
