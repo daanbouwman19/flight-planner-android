@@ -1,0 +1,107 @@
+# Monthly dataset refresh: downloads the latest OurAirports CSV snapshots,
+# rebuilds `airports.db`, `airports.index` and `airports.db.version`, verifies
+# the rebuilt asset against the current Room schema, and opens (or updates) a
+# reviewable pull request when anything changed.
+name: Refresh OurAirports
+
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+concurrency:
+  group: refresh-ourairports
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Download OurAirports snapshots
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import gzip
+          import json
+          import pathlib
+          import shutil
+          import urllib.request
+
+          data_dir = pathlib.Path("tools/airportdb/data")
+          base = "https://davidmegginson.github.io/ourairports-data"
+          modified = {}
+
+          for name in ("runways", "airports"):
+              url = f"{base}/{name}.csv"
+              req = urllib.request.Request(
+                  url,
+                  headers={"User-Agent": "flight-planner-android/refresh-ourairports"},
+              )
+              tmp_csv = data_dir / f".{name}.csv.tmp"
+              with urllib.request.urlopen(req, timeout=120) as resp:
+                  last_mod = resp.headers.get("Last-Modified")
+                  if not last_mod:
+                      last_mod = datetime.datetime.now(datetime.timezone.utc).strftime(
+                          "%a, %d %b %Y %H:%M:%S GMT"
+                      )
+                  modified[name] = last_mod
+                  with open(tmp_csv, "wb") as out:
+                      shutil.copyfileobj(resp, out)
+
+              gz_path = data_dir / f"{name}.csv.gz"
+              with open(tmp_csv, "rb") as src, open(gz_path, "wb") as raw_out:
+                  with gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz:
+                      shutil.copyfileobj(src, gz)
+              tmp_csv.unlink()
+
+          (data_dir / "source.json").write_text(
+              json.dumps(modified, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Rebuild and verify airport assets
+        run: ./gradlew :tools:airportdb:run :tools:airportdb:verifyAirportAsset --no-daemon
+
+      - name: Open or update pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain -- tools/airportdb/data app/src/main/assets/databases)" ]; then
+            echo "Airport snapshots are already up to date."
+            exit 0
+          fi
+
+          branch="chore/refresh-ourairports"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add tools/airportdb/data app/src/main/assets/databases
+          git commit -m "chore(airportdb): refresh OurAirports snapshots"
+          git fetch origin "$branch" || true
+          git push --force-with-lease origin "$branch"
+
+          open_pr="$(gh pr list --head "$branch" --state open --json number --jq 'length')"
+          if [ "$open_pr" = "0" ]; then
+            gh pr create \
+              --head "$branch" \
+              --title "chore(airportdb): refresh OurAirports snapshots" \
+              --body "Automated monthly refresh of \`tools/airportdb/data\` and rebuilt \`app/src/main/assets/databases\` verified by \`:tools:airportdb:verifyAirportAsset\`."
+          fi

@@ -838,10 +838,8 @@ given — ART and HotSpot differ materially on float math, so a JVM figure is a 
 
 **CI** (GitHub Actions), as built: per-PR `verify.yml` runs `check` (every unit test, lint,
 `checkInvariants`, `verifyAirportAsset`) in one job and `:app:assembleRelease` (the R8 pass, added by H6) in a
-parallel one; `debug-apk.yml` uploads an installable debug APK. `check` includes
-`:app:verifyRoborazziDebug` since H5, and the run uploads the screenshot diffs on failure. The nightly `connectedCheck` on emulators and the **monthly scheduled
-dataset-refresh job** (rerun the ETL, update row-count expectations, open a PR) this plan
-called for were never built; both remain open.
+parallel one; `debug-apk.yml` uploads an installable debug APK. `check` includes both
+`:app:verifyRoborazziDebug` (since H5) and `:wear:verifyRoborazziDebug`, and the run uploads screenshot diffs on failure. `refresh-ourairports.yml` runs monthly (and via `workflow_dispatch`) to download fresh OurAirports snapshots, rebuild and verify `airports.db` / `airports.index` / digest-stamped `airports.db.version`, and open a PR if the assets changed. Only the nightly `connectedCheck` on emulators remains open.
 
 ---
 
