@@ -341,6 +341,14 @@
     <string name="settings_avwx_api_key_clear">Clear key</string>
     <string name="settings_avwx_get_key_action">Get a key at avwx.rest</string>
 
+    <string name="settings_globe">3D GLOBE</string>
+    <string name="settings_globe_backend_auto">Automatic</string>
+    <string name="settings_globe_backend_auto_detail">Tries Vulkan first and falls back to OpenGL ES.</string>
+    <string name="settings_globe_backend_vulkan">Vulkan</string>
+    <string name="settings_globe_backend_vulkan_detail">Forces Vulkan. Applies when the globe reopens.</string>
+    <string name="settings_globe_backend_opengl">OpenGL ES</string>
+    <string name="settings_globe_backend_opengl_detail">Compatibility renderer for devices with Vulkan glitches.</string>
+
     <string name="settings_about">ABOUT</string>
     <!-- %1$s is the upstream snapshot date, an opaque string from the dataset itself
          rather than a formatted date — see DatasetMetaKeys.UPSTREAM_MODIFIED. -->

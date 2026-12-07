@@ -69,14 +69,14 @@ data class FilamentReport(
  */
 object FilamentProbe {
 
-    fun run(context: Context, requested: Engine.Backend = Engine.Backend.VULKAN): FilamentReport {
+    fun run(context: Context, preferred: GlobeBackend = GlobeBackend.AUTO): FilamentReport {
         val support = GlobeSession.support(context)
         if (support != GlobeStatus.Available) {
             return FilamentReport(
                 support = support,
                 nativeLibraryLoaded = false,
                 activeBackend = null,
-                requestedBackend = requested.name,
+                requestedBackend = preferred.name,
                 featureLevel = null,
             )
         }
@@ -91,38 +91,43 @@ object FilamentProbe {
                 support = GlobeStatus.NoRenderer,
                 nativeLibraryLoaded = false,
                 activeBackend = null,
-                requestedBackend = requested.name,
+                requestedBackend = preferred.name,
                 featureLevel = null,
                 error = "native library did not load",
             )
         }
 
-        var engine: Engine? = null
-        return try {
-            engine = Engine.Builder().backend(requested).build()
-            FilamentReport(
-                support = support,
-                nativeLibraryLoaded = true,
-                activeBackend = engine.backend.name,
-                requestedBackend = requested.name,
-                featureLevel = engine.supportedFeatureLevel.name,
-            )
-        } catch (t: Throwable) {
-            Log.e(TAG, "Filament engine creation failed for $requested", t)
-            // The session would find this out on its first `acquire` and cache
-            // it then; telling it now means Settings and the route detail agree
-            // with this report from the first screen rather than the first globe.
-            GlobeSession.markNoRenderer()
-            FilamentReport(
-                support = GlobeStatus.NoRenderer,
-                nativeLibraryLoaded = true,
-                activeBackend = null,
-                requestedBackend = requested.name,
-                featureLevel = null,
-                error = t.message ?: t::class.java.simpleName,
-            )
-        } finally {
-            runCatching { engine?.destroy() }
+        var lastError: Throwable? = null
+        for (backend in preferred.engineBackends()) {
+            var engine: Engine? = null
+            try {
+                engine = Engine.Builder().backend(backend).build()
+                return FilamentReport(
+                    support = support,
+                    nativeLibraryLoaded = true,
+                    activeBackend = engine.backend.name,
+                    requestedBackend = preferred.name,
+                    featureLevel = engine.supportedFeatureLevel.name,
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Filament engine creation failed for $backend (preferred=$preferred)", t)
+                lastError = t
+            } finally {
+                runCatching { engine?.destroy() }
+            }
         }
+
+        // The session would find this out on its first `acquire` and cache
+        // it then; telling it now means Settings and the route detail agree
+        // with this report from the first screen rather than the first globe.
+        GlobeSession.markNoRenderer()
+        return FilamentReport(
+            support = GlobeStatus.NoRenderer,
+            nativeLibraryLoaded = true,
+            activeBackend = null,
+            requestedBackend = preferred.name,
+            featureLevel = null,
+            error = lastError?.message ?: lastError?.javaClass?.simpleName,
+        )
     }
 }

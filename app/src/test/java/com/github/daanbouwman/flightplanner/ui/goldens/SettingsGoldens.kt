@@ -47,6 +47,17 @@ class SettingsGoldens : GoldenSuite(subject = "settings", primaryState = "defaul
         )
     }
 
+    @Test
+    @Config(qualifiers = GoldenQualifiers.COMPACT)
+    fun globeBackend() = captureState("globe-backend") {
+        Settings(
+            settings = AppSettings(
+                globeBackend = com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend.VULKAN,
+            ),
+            scrollState = rememberScrollState(initial = 3_000),
+        )
+    }
+
     @Composable
     private fun Settings(
         settings: AppSettings,
@@ -66,6 +77,7 @@ class SettingsGoldens : GoldenSuite(subject = "settings", primaryState = "defaul
         onMinDistanceNm = {},
         onWeatherProvider = {},
         onAvwxApiKey = {},
+        onGlobeBackend = {},
         scrollState = scrollState,
     )
 }

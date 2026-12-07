@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
 import com.github.daanbouwman.flightplanner.di.ApplicationScope
+import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,6 +69,8 @@ data class AppSettings(
      * with no key must read as "no weather", not silently fall back.
      */
     val avwxApiKey: String? = null,
+    /** Which rendering backend Filament attempts for the 3D globe. */
+    val globeBackend: GlobeBackend = GlobeBackend.AUTO,
 ) {
     companion object {
         /** Quick-pick minimum leg distances in nautical miles (`0` = no floor). */
@@ -103,6 +106,7 @@ interface SettingsRepository {
     fun setWeatherProvider(provider: WeatherProvider)
     /** A blank or null [key] clears the stored value. */
     fun setAvwxApiKey(key: String?)
+    fun setGlobeBackend(backend: GlobeBackend)
 }
 
 /**
@@ -131,6 +135,7 @@ internal class DefaultSettingsRepository @Inject constructor(
                 minDistanceNm = (preferences[MIN_DISTANCE_NM] ?: 0).coerceAtLeast(0),
                 weatherProvider = preferences[WEATHER_PROVIDER]?.let(::weatherProviderOf) ?: WeatherProvider.NOAA,
                 avwxApiKey = preferences[AVWX_API_KEY],
+                globeBackend = preferences[GLOBE_BACKEND]?.let(::globeBackendOf) ?: GlobeBackend.AUTO,
             )
         }
         .stateIn(scope, SharingStarted.Eagerly, null)
@@ -175,6 +180,10 @@ internal class DefaultSettingsRepository @Inject constructor(
         }
     }
 
+    override fun setGlobeBackend(backend: GlobeBackend) {
+        scope.launch { store.edit { it[GLOBE_BACKEND] = backend.name } }
+    }
+
     /** Tolerates a stored name that no longer exists, e.g. after a rename. */
     private fun themeChoiceOf(name: String): ThemeChoice =
         ThemeChoice.entries.firstOrNull { it.name == name } ?: ThemeChoice.SYSTEM
@@ -187,6 +196,10 @@ internal class DefaultSettingsRepository @Inject constructor(
     private fun weatherProviderOf(name: String): WeatherProvider =
         WeatherProvider.entries.firstOrNull { it.name == name } ?: WeatherProvider.NOAA
 
+    /** Tolerates a stored name that no longer exists, e.g. after a rename. */
+    private fun globeBackendOf(name: String): GlobeBackend =
+        GlobeBackend.entries.firstOrNull { it.name == name } ?: GlobeBackend.AUTO
+
     private companion object {
         val THEME = stringPreferencesKey("theme_choice")
         val DYNAMIC_COLOUR = booleanPreferencesKey("dynamic_colour")
@@ -197,5 +210,6 @@ internal class DefaultSettingsRepository @Inject constructor(
         val MIN_DISTANCE_NM = intPreferencesKey("min_distance_nm")
         val WEATHER_PROVIDER = stringPreferencesKey("weather_provider")
         val AVWX_API_KEY = stringPreferencesKey("avwx_api_key")
+        val GLOBE_BACKEND = stringPreferencesKey("globe_backend")
     }
 }

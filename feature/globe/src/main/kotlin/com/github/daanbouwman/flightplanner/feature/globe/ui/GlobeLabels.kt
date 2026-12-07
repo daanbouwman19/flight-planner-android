@@ -15,9 +15,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
@@ -131,13 +131,23 @@ internal fun GlobeLabels(
     // rest of the glass is not.
     val camera = cameraState.camera
     val basis = remember(camera) { camera.computeBasis() }
+    val midpoint = remember(departure.world, destination.world) {
+        RouteGeometry.slerp(departure.world, destination.world, 0.5f)
+    }
 
-    val chromePx = with(LocalDensity.current) { topChromeInset.toPx() }
-    val fadePx = with(LocalDensity.current) { ChromeFadeSpan.toPx() }
+    val density = LocalDensity.current
+    val (chromePx, fadePx, plateReservePx, plateHalfWidthPx) = remember(density, topChromeInset) {
+        with(density) {
+            QuadPx(
+                topChromeInset.toPx(),
+                ChromeFadeSpan.toPx(),
+                PlateReserve.toPx(),
+                PlateHalfWidth.toPx(),
+            )
+        }
+    }
     val depScreen = camera.worldToScreen(departure.world, viewport)
     val destScreen = camera.worldToScreen(destination.world, viewport)
-    val plateReservePx = with(LocalDensity.current) { PlateReserve.toPx() }
-    val plateHalfWidthPx = with(LocalDensity.current) { PlateHalfWidth.toPx() }
     val depAlpha = limbAlpha(basis, departure.world, camera) *
         edgeAlpha(depScreen?.y, chromePx, fadePx, viewport.height, plateReservePx) *
         cornerAlpha(depScreen, reservedCorners, plateReservePx, plateHalfWidthPx)
@@ -155,8 +165,7 @@ internal fun GlobeLabels(
             // than to the midpoint of the two pixels: at this zoom they differ
             // by less than the plate's own width, and the arc's midpoint is the
             // one place on the sphere that is genuinely between the two ends.
-            val mid = RouteGeometry.slerp(departure.world, destination.world, 0.5f)
-            val midScreen = camera.worldToScreen(mid, viewport) ?: return@Box
+            val midScreen = camera.worldToScreen(midpoint, viewport) ?: return@Box
             Plate(
                 x = midScreen.x,
                 y = midScreen.y,
@@ -195,6 +204,13 @@ internal fun GlobeLabels(
     }
 }
 
+private data class QuadPx(
+    val a: Float,
+    val b: Float,
+    val c: Float,
+    val d: Float,
+)
+
 /**
  * A dot and the text under it, positioned by its dot and nothing else.
  *
@@ -225,7 +241,7 @@ private fun Plate(
             Box(modifier = Modifier.layoutId(PlateCodeId)) { code() }
         },
         modifier = Modifier
-            .alpha(alpha)
+            .graphicsLayer { this.alpha = alpha }
             .semantics(mergeDescendants = true) { contentDescription = spoken },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)

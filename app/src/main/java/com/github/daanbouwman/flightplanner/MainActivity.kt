@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -17,6 +18,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.daanbouwman.flightplanner.core.database.airport.AirportAssetInstaller
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
+import com.github.daanbouwman.flightplanner.feature.globe.setPreferredGlobeBackend
 import com.github.daanbouwman.flightplanner.index.AirportIndexProvider
 import com.github.daanbouwman.flightplanner.launch.LaunchIntents
 import com.github.daanbouwman.flightplanner.launch.LaunchViewModel
@@ -114,6 +116,9 @@ class MainActivity : ComponentActivity() {
                     // from this setting, and a Data Layer write must not sit in
                     // front of the first frame to do it.
                     PublishThemeToWatch(resolved.themeChoice)
+                    LaunchedEffect(resolved.globeBackend) {
+                        setPreferredGlobeBackend(resolved.globeBackend)
+                    }
                 }
             }
         }

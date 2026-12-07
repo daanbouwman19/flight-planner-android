@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
@@ -84,6 +85,7 @@ import com.github.daanbouwman.flightplanner.model.SurfaceKind
 import com.github.daanbouwman.flightplanner.navigation.Destination
 import com.github.daanbouwman.flightplanner.routing.Celestial
 import com.github.daanbouwman.flightplanner.routing.CelestialState
+import com.github.daanbouwman.flightplanner.ui.LocalUnitSystem
 import com.github.daanbouwman.flightplanner.ui.altimeterText
 import com.github.daanbouwman.flightplanner.ui.asBearing
 import com.github.daanbouwman.flightplanner.ui.asFigure
@@ -100,8 +102,10 @@ import com.github.daanbouwman.flightplanner.ui.speedText
 import com.github.daanbouwman.flightplanner.ui.temperatureText
 import com.github.daanbouwman.flightplanner.ui.visibilityText
 import com.github.daanbouwman.flightplanner.ui.windText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Everything a route detail says, with no opinion about where it is being said.
@@ -1187,6 +1191,9 @@ private fun ActionsBlock(
     onFlyReturnLeg: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val unitSystem = LocalUnitSystem.current
     val scope = rememberCoroutineScope()
     val noHandler = stringResource(R.string.route_detail_no_app)
     val launcher = rememberRouteActionLauncher(scope) {
@@ -1309,7 +1316,50 @@ private fun ActionsBlock(
         }
 
         summary?.let { text ->
-            OutlinedButton(onClick = { launcher.share(text, shareTitle) }) {
+            OutlinedButton(
+                onClick = {
+                    val arc = state.arc
+                    if (departure != null && destination != null && arc != null) {
+                        val palette = RouteCardPalette.fromColorScheme(colorScheme)
+                        val spec = RouteCardImageSpec.fromRoute(
+                            departure = departure,
+                            destination = destination,
+                            aircraft = aircraft,
+                            distanceNm = state.distanceNm,
+                            flightTime = state.flightTime,
+                            initialBearingDeg = state.initialBearingDeg,
+                            finalBearingDeg = state.finalBearingDeg,
+                            arc = arc,
+                            outline = state.outline,
+                            unitSystem = unitSystem,
+                        )
+                        scope.launch {
+                            val uri = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    val bitmap = RouteCardImageRenderer.renderBitmap(spec, palette)
+                                    try {
+                                        RouteCardImageRenderer.writeSharedPng(
+                                            context = context,
+                                            bitmap = bitmap,
+                                            departureIcao = departure.icao,
+                                            destinationIcao = destination.icao,
+                                        )
+                                    } finally {
+                                        bitmap.recycle()
+                                    }
+                                }
+                            }.getOrNull()
+                            if (uri != null) {
+                                launcher.shareImage(uri, text, shareTitle)
+                            } else {
+                                launcher.share(text, shareTitle)
+                            }
+                        }
+                    } else {
+                        launcher.share(text, shareTitle)
+                    }
+                },
+            ) {
                 Text(stringResource(R.string.route_detail_action_share))
             }
         }

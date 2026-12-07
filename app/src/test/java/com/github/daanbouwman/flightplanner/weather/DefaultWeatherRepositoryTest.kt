@@ -4,6 +4,7 @@ import com.github.daanbouwman.flightplanner.core.database.repository.MetarCacheR
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
 import com.github.daanbouwman.flightplanner.core.network.avwx.AvwxMetarClient
 import com.github.daanbouwman.flightplanner.core.network.noaa.NoaaMetarClient
+import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
 import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.settings.AppSettings
@@ -85,6 +86,7 @@ private class FakeSettingsRepository(initial: AppSettings) : SettingsRepository 
     override fun setMinDistanceNm(distanceNm: Int) = Unit
     override fun setWeatherProvider(provider: WeatherProvider) = update { it.copy(weatherProvider = provider) }
     override fun setAvwxApiKey(key: String?) = update { it.copy(avwxApiKey = key) }
+    override fun setGlobeBackend(backend: GlobeBackend) = update { it.copy(globeBackend = backend) }
 }
 
 class DefaultWeatherRepositoryTest {

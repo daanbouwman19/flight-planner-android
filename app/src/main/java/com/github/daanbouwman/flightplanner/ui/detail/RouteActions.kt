@@ -55,6 +55,19 @@ class RouteActionLauncher(
         launch(Intent.createChooser(send, title))
     }
 
+    /** Offers a rendered route card [uri] alongside [text] to the system share sheet. */
+    fun shareImage(uri: android.net.Uri, text: String, title: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TITLE, title)
+            clipData = android.content.ClipData.newRawUri(title, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        launch(Intent.createChooser(send, title))
+    }
+
     /**
      * Copies [text] to the clipboard.
      *

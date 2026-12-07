@@ -10,7 +10,9 @@ import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
 import com.github.daanbouwman.flightplanner.feature.globe.GlobeStatus
+import com.github.daanbouwman.flightplanner.feature.globe.engineBackends
 import com.github.daanbouwman.flightplanner.feature.globe.math.GlobeCamera
 import com.github.daanbouwman.flightplanner.feature.globe.math.GlobeFit
 import com.github.daanbouwman.flightplanner.feature.globe.math.GlobeViewport
@@ -250,6 +252,17 @@ internal class GlobeSession private constructor(
         private var attachedViews = 0
         private var support: GlobeStatus? = null
 
+        @Volatile
+        internal var preferredBackend: GlobeBackend = GlobeBackend.AUTO
+            private set
+
+        internal fun setPreferredBackend(backend: GlobeBackend) {
+            if (preferredBackend == backend) return
+            preferredBackend = backend
+            support = null
+            forceTeardown()
+        }
+
         /** What the session was showing, across a [forceTeardown]. See [reacquireIfNeeded]. */
         private var lastRouteKey: String? = null
         private var lastCamera: GlobeCamera? = null
@@ -485,14 +498,12 @@ internal class GlobeSession private constructor(
                 .isSuccess
             if (!loaded) return null
 
-            // Vulkan first, because the probe confirmed FEATURE_LEVEL_3 on it and
-            // it is the backend the phase was planned against. `Engine.Backend`
-            // lists VULKAN whether or not the native library can provide it, so
-            // asking and then failing is the only way to find out.
-            return runCatching { Engine.Builder().backend(Engine.Backend.VULKAN).build() }
-                .recoverCatching { Engine.Builder().backend(Engine.Backend.OPENGL).build() }
-                .onFailure { Log.e(TAG, "no Filament backend could be created", it) }
-                .getOrNull()
+            for (backend in preferredBackend.engineBackends()) {
+                val engine = runCatching { Engine.Builder().backend(backend).build() }.getOrNull()
+                if (engine != null) return engine
+            }
+            Log.e(TAG, "no Filament backend could be created for $preferredBackend")
+            return null
         }
     }
 }

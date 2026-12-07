@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.daanbouwman.flightplanner.core.database.airport.DatasetMetaDao
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
+import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
 import com.github.daanbouwman.flightplanner.model.DatasetMetaKeys
 import com.github.daanbouwman.flightplanner.settings.AppSettings
 import com.github.daanbouwman.flightplanner.settings.SettingsRepository
@@ -80,6 +81,8 @@ class SettingsViewModel @Inject constructor(
     fun setWeatherProvider(provider: WeatherProvider) = repository.setWeatherProvider(provider)
 
     fun setAvwxApiKey(key: String?) = repository.setAvwxApiKey(key)
+
+    fun setGlobeBackend(backend: GlobeBackend) = repository.setGlobeBackend(backend)
 
 }
 

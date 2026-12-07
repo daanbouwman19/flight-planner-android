@@ -64,6 +64,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 import com.github.daanbouwman.flightplanner.core.designsystem.components.DevicePreviews
 import com.github.daanbouwman.flightplanner.core.designsystem.components.LightDarkPreview
+import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
 import com.github.daanbouwman.flightplanner.settings.AppSettings
 import com.github.daanbouwman.flightplanner.settings.UnitSystem
 import com.github.daanbouwman.flightplanner.settings.WeatherProvider
@@ -114,6 +115,7 @@ fun SettingsScreen(
         onMinDistanceNm = viewModel::setMinDistanceNm,
         onWeatherProvider = viewModel::setWeatherProvider,
         onAvwxApiKey = viewModel::setAvwxApiKey,
+        onGlobeBackend = viewModel::setGlobeBackend,
         modifier = modifier,
     )
 }
@@ -146,6 +148,7 @@ internal fun SettingsContent(
     onMinDistanceNm: (Int) -> Unit = {},
     onWeatherProvider: (WeatherProvider) -> Unit,
     onAvwxApiKey: (String?) -> Unit,
+    onGlobeBackend: (GlobeBackend) -> Unit = {},
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
 ) {
@@ -297,6 +300,53 @@ internal fun SettingsContent(
                     stored = settings.avwxApiKey.orEmpty(),
                     onCommit = onAvwxApiKey,
                 )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            Text(
+                text = stringResource(R.string.settings_globe),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+
+            Column(modifier = Modifier.selectableGroup()) {
+                GlobeBackend.entries.forEach { backend ->
+                    val (titleRes, detailRes) = when (backend) {
+                        GlobeBackend.AUTO -> R.string.settings_globe_backend_auto to R.string.settings_globe_backend_auto_detail
+                        GlobeBackend.VULKAN -> R.string.settings_globe_backend_vulkan to R.string.settings_globe_backend_vulkan_detail
+                        GlobeBackend.OPENGL -> R.string.settings_globe_backend_opengl to R.string.settings_globe_backend_opengl_detail
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = settings.globeBackend == backend,
+                                onClick = { onGlobeBackend(backend) },
+                                role = Role.RadioButton,
+                            )
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(
+                            selected = settings.globeBackend == backend,
+                            onClick = null,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(titleRes),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = stringResource(detailRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -678,6 +728,7 @@ private fun SettingsPreview() {
             onMinDistanceNm = {},
             onWeatherProvider = {},
             onAvwxApiKey = {},
+            onGlobeBackend = {},
         )
     }
 }

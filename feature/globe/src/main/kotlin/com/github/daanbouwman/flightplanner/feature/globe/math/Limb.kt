@@ -75,8 +75,7 @@ internal object Limb {
 
         var visible = 0
         for (i in 0 until SAMPLES) {
-            val t = i * (2.0 * PI / SAMPLES)
-            val w = ringCenter + e1 * (rho * cos(t).toFloat()) + e2 * (rho * sin(t).toFloat())
+            val w = ringCenter + e1 * (rho * COS_TABLE[i]) + e2 * (rho * SIN_TABLE[i])
             val p = camera.project(rotateFast(basis, w), viewport)
             if (p == null) {
                 out[i * 2] = Float.NaN
@@ -90,4 +89,6 @@ internal object Limb {
         return visible
     }
 
+    private val COS_TABLE = FloatArray(SAMPLES) { i -> cos(i * (2.0 * PI / SAMPLES)).toFloat() }
+    private val SIN_TABLE = FloatArray(SAMPLES) { i -> sin(i * (2.0 * PI / SAMPLES)).toFloat() }
 }

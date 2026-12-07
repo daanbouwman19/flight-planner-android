@@ -16,10 +16,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -27,6 +30,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
@@ -94,6 +98,46 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun GlobeCameraControls(
+    controls: GlobeControlsHandle,
+    modifier: Modifier = Modifier,
+    boundsReporter: ((Rect) -> Unit)? = null,
+) {
+    if (LocalGlobeImageryOffline.current) return
+    val isRotated by remember(controls) { derivedStateOf { controls.isRotated } }
+
+    GlassPlate(modifier = modifier.width(ControlSize).reportBoundsInParent(boundsReporter)) {
+        PlateCell(
+            onClick = controls::zoomIn,
+            contentDescription = stringResource(R.string.globe_zoom_in),
+        ) { tint ->
+            drawZoomMark(tint, withVertical = true)
+        }
+        CellRule()
+        PlateCell(
+            onClick = controls::zoomOut,
+            contentDescription = stringResource(R.string.globe_zoom_out),
+        ) { tint ->
+            drawZoomMark(tint, withVertical = false)
+        }
+        CellRule()
+        PlateCell(
+            onClick = controls::refit,
+            contentDescription = stringResource(R.string.globe_refit_route),
+        ) { tint ->
+            drawFrameBrackets(tint)
+        }
+        if (isRotated) {
+            CellRule()
+            HeadingCell(
+                bearingDegrees = { controls.bearingDegrees },
+                onClick = controls::resetNorth,
+            )
+        }
+    }
+}
+
+@Composable
+fun GlobeCameraControls(
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onResetNorth: (() -> Unit)?,
@@ -137,7 +181,7 @@ fun GlobeCameraControls(
         }
         if (onResetNorth != null) {
             CellRule()
-            HeadingCell(bearingDegrees = bearingDegrees, onClick = onResetNorth)
+            HeadingCell(bearingDegrees = { bearingDegrees }, onClick = onResetNorth)
         }
     }
 }
@@ -212,7 +256,7 @@ fun GlobeControlButton(
  * theme has not already chosen.
  */
 @Composable
-private fun HeadingCell(bearingDegrees: Float, onClick: () -> Unit) {
+private fun HeadingCell(bearingDegrees: () -> Float, onClick: () -> Unit) {
     val north = MaterialTheme.colorScheme.onSurface
     val south = MaterialTheme.colorScheme.outlineVariant
     val spoken = stringResource(R.string.globe_reset_north)
@@ -238,16 +282,45 @@ private fun HeadingCell(bearingDegrees: Float, onClick: () -> Unit) {
                     // The needle turns opposite to the camera: the globe was
                     // rotated by the bearing, so north is now that far the other
                     // way round from up.
-                    .rotate(-bearingDegrees)
-                    .drawBehind { drawNeedle(north, south) },
+                    .graphicsLayer { rotationZ = -bearingDegrees() }
+                    .drawWithCache {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val length = size.minDimension / 2f
+                        val waist = size.minDimension * NeedleWaist
+                        val northPath = Path().apply {
+                            moveTo(cx, cy - length)
+                            lineTo(cx - waist, cy)
+                            lineTo(cx + waist, cy)
+                            close()
+                        }
+                        val southPath = Path().apply {
+                            moveTo(cx, cy + length)
+                            lineTo(cx - waist, cy)
+                            lineTo(cx + waist, cy)
+                            close()
+                        }
+                        onDrawBehind {
+                            drawPath(northPath, color = north)
+                            drawPath(southPath, color = south)
+                        }
+                    },
             )
-            Text(
-                text = "${bearingDegrees.normalisedDegrees()}°",
-                style = MaterialTheme.typography.labelSmall.asChartFigure(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            BearingLabel(bearingDegrees = bearingDegrees)
         }
     }
+}
+
+@Composable
+private fun BearingLabel(bearingDegrees: () -> Float) {
+    val label by remember(bearingDegrees) {
+        derivedStateOf { "${bearingDegrees().normalisedDegrees()}°" }
+    }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.asChartFigure(),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /**

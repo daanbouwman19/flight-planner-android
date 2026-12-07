@@ -295,6 +295,8 @@ private class FakeSettingsRepository(initial: AppSettings? = AppSettings()) : Se
     override fun setMinDistanceNm(distanceNm: Int) = update { it.copy(minDistanceNm = distanceNm.coerceAtLeast(0)) }
     override fun setWeatherProvider(provider: WeatherProvider) = update { it.copy(weatherProvider = provider) }
     override fun setAvwxApiKey(key: String?) = update { it.copy(avwxApiKey = key) }
+    override fun setGlobeBackend(backend: com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend) =
+        update { it.copy(globeBackend = backend) }
 }
 
 /**

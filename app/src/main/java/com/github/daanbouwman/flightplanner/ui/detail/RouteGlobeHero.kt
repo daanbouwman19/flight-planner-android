@@ -180,11 +180,7 @@ fun DeepGlobeHero(
                 // the two corners furthest from where a thumb rests while
                 // reading the page, and the two the arc is least likely to cross.
                 GlobeCameraControls(
-                    onZoomIn = controls::zoomIn,
-                    onZoomOut = controls::zoomOut,
-                    onResetNorth = if (controls.isRotated) controls::resetNorth else null,
-                    onRefit = controls::refit,
-                    bearingDegrees = controls.bearingDegrees,
+                    controls = controls,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(GlassGutter),

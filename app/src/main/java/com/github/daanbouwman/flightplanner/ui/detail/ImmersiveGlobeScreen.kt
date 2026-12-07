@@ -140,11 +140,7 @@ fun ImmersiveGlobeScreen(
                 CollapseControl(onCollapse = onCollapse)
 
                 GlobeCameraControls(
-                    onZoomIn = controls::zoomIn,
-                    onZoomOut = controls::zoomOut,
-                    onResetNorth = if (controls.isRotated) controls::resetNorth else null,
-                    onRefit = controls::refit,
-                    bearingDegrees = controls.bearingDegrees,
+                    controls = controls,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
