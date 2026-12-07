@@ -10,7 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
@@ -207,7 +208,11 @@ fun captureGolden(
     // hundred goldens here are called base.png; mirroring the golden's directory
     // under the compare directory is what keeps two failures from overwriting
     // each other's diff.
-    val compareDirectory = File(roborazziSystemPropertyCompareOutputDirectory(), relativePath).parentFile.path
+    @OptIn(ExperimentalRoborazziApi::class)
+    val compareDirectory = File(roborazziSystemPropertyCompareOutputDirectory(), relativePath)
+        .parentFile?.path
+        ?: roborazziSystemPropertyCompareOutputDirectory()
+    @OptIn(ExperimentalRoborazziApi::class)
     compose.onRoot().captureRoboImage(
         filePath = relativePath,
         roborazziOptions = RoborazziOptions(

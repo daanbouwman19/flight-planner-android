@@ -11,9 +11,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +73,7 @@ fun EditEnvelopeSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
 
     // Keyed on the unit as well as the airframe: a figure typed as kilometres
     // must not survive a switch to Aviation and be read back as nautical miles.
@@ -154,8 +155,8 @@ fun EditEnvelopeSheet(
                             return@Button
                         }
                         onSave(
-                            displayDistanceToNm(range ?: 0, unit),
-                            displaySpeedToKt(cruise ?: 0, unit),
+                            displayDistanceToNm(range, unit),
+                            displaySpeedToKt(cruise, unit),
                             takeoff?.let { displayLengthToTakeoffMeters(it, unit) },
                         )
                     },

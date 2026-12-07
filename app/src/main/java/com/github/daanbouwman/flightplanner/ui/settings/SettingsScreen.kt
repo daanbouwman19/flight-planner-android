@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
@@ -24,7 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -32,9 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,8 +51,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -450,7 +452,13 @@ private fun AvwxApiKeyField(stored: String, onCommit: (String) -> Unit, modifier
     // Keyed on [stored], so a change from *outside* this field — another process
     // editing the store, or the clear button — reseats the draft. Typing does not
     // change `stored`, so it never clobbers an edit in progress.
-    var draft by rememberSaveable(stored) { mutableStateOf(stored) }
+    val textState = rememberTextFieldState(initialText = stored)
+    LaunchedEffect(stored) {
+        if (textState.text.toString() != stored) {
+            textState.setTextAndPlaceCursorAtEnd(stored)
+        }
+    }
+    val draft = textState.text.toString()
     val latestDraft by rememberUpdatedState(draft)
     val latestStored by rememberUpdatedState(stored)
     val latestCommit by rememberUpdatedState(onCommit)
@@ -467,15 +475,20 @@ private fun AvwxApiKeyField(stored: String, onCommit: (String) -> Unit, modifier
         modifier = modifier.fillMaxWidth().padding(top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        OutlinedTextField(
-            value = draft,
-            onValueChange = { draft = it },
+        OutlinedSecureTextField(
+            state = textState,
             label = { Text(stringResource(R.string.settings_avwx_api_key_label)) },
             placeholder = { Text(stringResource(R.string.settings_avwx_api_key_placeholder)) },
-            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-            singleLine = true,
+            textObfuscationMode = if (visible) {
+                TextObfuscationMode.Visible
+            } else {
+                TextObfuscationMode.Hidden
+            },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (draft != stored) onCommit(draft) }),
+            onKeyboardAction = {
+                val current = textState.text.toString()
+                if (current != latestStored) latestCommit(current)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { if (!it.isFocused && latestDraft != latestStored) latestCommit(latestDraft) },
@@ -493,7 +506,7 @@ private fun AvwxApiKeyField(stored: String, onCommit: (String) -> Unit, modifier
                 // than an edit in progress, so there is nothing to defer.
                 TextButton(
                     onClick = {
-                        draft = ""
+                        textState.clearText()
                         onCommit("")
                     },
                 ) {
