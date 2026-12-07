@@ -69,6 +69,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.motion.FlightMotio
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.LocalReduceMotion
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.withTabularFigures
+import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.Ceiling
 import com.github.daanbouwman.flightplanner.model.CloudCover
@@ -85,6 +86,7 @@ import com.github.daanbouwman.flightplanner.routing.Celestial
 import com.github.daanbouwman.flightplanner.routing.CelestialState
 import com.github.daanbouwman.flightplanner.ui.altimeterText
 import com.github.daanbouwman.flightplanner.ui.asBearing
+import com.github.daanbouwman.flightplanner.ui.asFigure
 import com.github.daanbouwman.flightplanner.ui.chrome.MaxContentWidth
 import com.github.daanbouwman.flightplanner.ui.chrome.WideMaxContentWidth
 import com.github.daanbouwman.flightplanner.ui.chrome.SharedRouteKeys
@@ -142,6 +144,8 @@ fun RouteDetailContent(
      * start and cannot be tapped.
      */
     alreadyFlown: Boolean = false,
+    onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
+    onFlyReturnLeg: (() -> Unit)? = null,
     /**
      * What sits at the top of the page.
      *
@@ -228,6 +232,7 @@ fun RouteDetailContent(
                 airport = state.departure,
                 runways = state.departureRunways,
                 requiredRunwayFt = state.requiredRunwayFt,
+                visitCount = state.departureVisits,
                 headingLabel = state.initialBearingDeg?.let {
                     stringResource(R.string.route_detail_heading_out, it.asBearing())
                 },
@@ -246,6 +251,7 @@ fun RouteDetailContent(
                 airport = state.destination,
                 runways = state.destinationRunways,
                 requiredRunwayFt = state.requiredRunwayFt,
+                visitCount = state.destinationVisits,
                 headingLabel = state.finalBearingDeg?.let {
                     stringResource(R.string.route_detail_heading_in, it.asBearing())
                 },
@@ -271,6 +277,8 @@ fun RouteDetailContent(
             snackbarHostState = snackbarHostState,
             modifier = Modifier.enterStaggered(4, animateEntrance),
             alreadyFlown = alreadyFlown,
+            onFlyNextLeg = onFlyNextLeg,
+            onFlyReturnLeg = onFlyReturnLeg,
         )
     }
 }
@@ -432,6 +440,7 @@ private fun AirportBlock(
     snackbarHostState: SnackbarHostState,
     onOpenAirport: (Airport) -> Unit,
     modifier: Modifier = Modifier,
+    visitCount: Int = 0,
 ) {
     SpineRow(marker = marker, rail = rail, modifier = modifier) {
         // The code, role label and name travel together as one tap target to
@@ -477,11 +486,16 @@ private fun AirportBlock(
                 it.municipality,
                 stringResource(R.string.route_detail_elevation, lengthText(it.elevationFt))
                     .takeIf { _ -> it.elevationFt != 0 },
+                if (visitCount > 0) {
+                    pluralStringResource(R.plurals.airport_visited_count, visitCount, visitCount.asFigure())
+                } else {
+                    null
+                },
             )
             if (facts.isNotEmpty()) {
                 Text(
                     text = facts.joinToString(FactSeparator),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.asChartFigure(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1169,6 +1183,8 @@ private fun ActionsBlock(
     snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
     alreadyFlown: Boolean = false,
+    onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
+    onFlyReturnLeg: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1247,6 +1263,18 @@ private fun ActionsBlock(
                 }
             },
         )
+
+        if (onFlyNextLeg != null && destination != null) {
+            OutlinedButton(onClick = { onFlyNextLeg(destination, aircraft) }) {
+                Text(stringResource(R.string.route_detail_action_next_leg))
+            }
+        }
+
+        if (onFlyReturnLeg != null && departure != null && destination != null) {
+            OutlinedButton(onClick = onFlyReturnLeg) {
+                Text(stringResource(R.string.route_detail_action_return_leg))
+            }
+        }
 
         summary?.let { text ->
             OutlinedButton(onClick = { launcher.copy(copyLabel, text) }) {

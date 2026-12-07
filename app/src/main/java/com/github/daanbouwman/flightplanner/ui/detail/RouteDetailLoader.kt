@@ -3,6 +3,7 @@ package com.github.daanbouwman.flightplanner.ui.detail
 import android.util.Log
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.FleetRepository
+import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.navigation.Destination
 import com.github.daanbouwman.flightplanner.routing.GreatCircle
@@ -11,6 +12,7 @@ import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.ui.runCatchingCancellable
 import com.github.daanbouwman.flightplanner.weather.WeatherRepository
 import com.github.daanbouwman.flightplanner.world.WorldOutlineLoader
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -48,6 +50,7 @@ import kotlin.math.roundToInt
 class RouteDetailLoader @Inject constructor(
     private val airportRepository: AirportRepository,
     private val fleetRepository: FleetRepository,
+    private val logbookRepository: LogbookRepository,
     private val worldOutlineLoader: WorldOutlineLoader,
     private val weatherRepository: WeatherRepository,
 ) {
@@ -66,6 +69,12 @@ class RouteDetailLoader @Inject constructor(
             airportRepository.findByIcao(route.destinationIcao)
         }
         val aircraft = guarded("aircraft ${route.aircraftId}") { fleetRepository.byId(route.aircraftId) }
+        val departureVisits = departure?.let {
+            guarded("visits for ${it.icao}") { logbookRepository.observeVisitCount(it.icao).first() }
+        } ?: 0
+        val destinationVisits = destination?.let {
+            guarded("visits for ${it.icao}") { logbookRepository.observeVisitCount(it.icao).first() }
+        } ?: 0
         val outline = guarded("world outline") { worldOutlineLoader.load() } ?: WorldOutline.Empty
 
         val arc = if (departure != null && destination != null) {
@@ -92,6 +101,8 @@ class RouteDetailLoader @Inject constructor(
             outline = outline,
             initialBearingDeg = bearing(departure, destination, GreatCircle::initialBearingDeg),
             finalBearingDeg = bearing(departure, destination, GreatCircle::finalBearingDeg),
+            departureVisits = departureVisits,
+            destinationVisits = destinationVisits,
             requiredRunwayFt = aircraft?.requiredRunwayFt ?: 0,
             loading = false,
         )

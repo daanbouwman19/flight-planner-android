@@ -198,6 +198,17 @@ private class FakeLogbookRepository : LogbookRepository {
 
     override fun observeAll(): Flow<List<FlightRecord>> = MutableStateFlow(records.toList())
     override fun observeCount(): Flow<Int> = MutableStateFlow(records.size)
+    override fun observeVisitedAirportCounts(): Flow<Map<String, Int>> = MutableStateFlow(
+        buildMap {
+            for (row in records) {
+                put(row.departureIcao, (get(row.departureIcao) ?: 0) + 1)
+                put(row.arrivalIcao, (get(row.arrivalIcao) ?: 0) + 1)
+            }
+        },
+    )
+    override fun observeVisitCount(icao: String): Flow<Int> = MutableStateFlow(
+        records.count { it.departureIcao == icao } + records.count { it.arrivalIcao == icao },
+    )
     override suspend fun all(): List<FlightRecord> = records.toList()
     override suspend fun page(limit: Int, offset: Int): List<FlightRecord> = records.drop(offset).take(limit)
 
@@ -979,4 +990,62 @@ class PlanViewModelTest {
      * re-ranked search would return exactly what the first one did. Covering it
      * needs an instrumented test in `:core:database` against a real Room build.
      */
+
+    @Test
+    fun `markFlownRoute logs and undoes a leg not in the current batch`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            model.generate()
+            advanceUntilIdle()
+            val batchSizeBefore = model.uiState.value.routes.size
+
+            val events = mutableListOf<PlanEvent>()
+            val collector = launch { model.events.collect { events += it } }
+
+            model.markFlownRoute(
+                departureIcao = "KJFK",
+                destinationIcao = "EGLL",
+                aircraftId = 1,
+                distanceNm = 3000,
+            )
+            advanceUntilIdle()
+
+            logbook.records shouldHaveSize 1
+            logbook.records.single().departureIcao shouldBe "KJFK"
+            logbook.records.single().arrivalIcao shouldBe "EGLL"
+            logbook.records.single().distanceNm shouldBe 3000
+            fleet.byId(1)!!.flown shouldBe true
+            events.last() shouldBe PlanEvent.FlightLogged("KJFK", "EGLL")
+            model.uiState.value.routes shouldHaveSize batchSizeBefore
+
+            model.undoMarkFlown()
+            advanceUntilIdle()
+
+            logbook.records shouldHaveSize 0
+            fleet.byId(1)!!.flown shouldBe false
+            model.uiState.value.routes shouldHaveSize batchSizeBefore
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun `planNextLeg atomically locks departure and switches to selected aircraft`() = planTest { model ->
+        val nextDeparture = fixture.airports.first { it.icao == "EGLL" }
+        val chosenAircraft = spec(1, "B738", 3000)
+
+        model.planNextLeg(nextDeparture, chosenAircraft)
+        advanceUntilIdle()
+
+        val state = model.uiState.value
+        state.lockedDeparture shouldBe nextDeparture
+        state.selectedAircraft shouldBe chosenAircraft
+        state.mode shouldBe PlanMode.SelectedAircraft
+        state.routes.isNotEmpty() shouldBe true
+        state.routes.all { it.departure.icao == "EGLL" && it.aircraft.id == 1 } shouldBe true
+    }
 }

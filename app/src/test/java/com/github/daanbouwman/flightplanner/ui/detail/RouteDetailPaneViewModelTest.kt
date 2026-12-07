@@ -6,9 +6,11 @@ import com.github.daanbouwman.flightplanner.core.database.airport.AirportNameInd
 import com.github.daanbouwman.flightplanner.core.database.airport.NameIndexState
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.FleetRepository
+import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.AirportSizeClass
+import com.github.daanbouwman.flightplanner.model.FlightRecord
 import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.model.Runway
@@ -155,6 +157,19 @@ private class PaneFleetRepository(private val fleet: List<AircraftSpec>) : Fleet
     override suspend fun seedIfEmpty(): Int = 0
 }
 
+private object EmptyPaneLogbook : LogbookRepository {
+    override fun observeAll(): Flow<List<FlightRecord>> = flowOf(emptyList())
+    override fun observeCount(): Flow<Int> = flowOf(0)
+    override fun observeVisitedAirportCounts(): Flow<Map<String, Int>> = flowOf(emptyMap())
+    override fun observeVisitCount(icao: String): Flow<Int> = flowOf(0)
+    override suspend fun all(): List<FlightRecord> = emptyList()
+    override suspend fun page(limit: Int, offset: Int): List<FlightRecord> = emptyList()
+    override suspend fun add(record: FlightRecord): Long = 0L
+    override suspend fun delete(record: FlightRecord) = Unit
+    override suspend fun arrivalsForAircraft(aircraftId: Int): Set<String> = emptySet()
+    override suspend fun clear() = Unit
+}
+
 private object NoWeather : WeatherRepository {
     override suspend fun fetch(stations: List<String>): Map<String, Metar> = emptyMap()
 }
@@ -200,6 +215,7 @@ class RouteDetailPaneViewModelTest {
         loader = RouteDetailLoader(
             airportRepository = airports,
             fleetRepository = PaneFleetRepository(listOf(boeing)),
+            logbookRepository = EmptyPaneLogbook,
             worldOutlineLoader = { WorldOutline.Empty },
             weatherRepository = weather,
         ),

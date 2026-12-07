@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.navigation.Destination
 import com.github.daanbouwman.flightplanner.ui.chrome.LocalNavAnimatedVisibilityScope
@@ -34,6 +35,8 @@ fun LogbookRoute(
     onOpenSettings: () -> Unit,
     onOpenRoute: (LogbookRow) -> Unit,
     onOpenAirport: (Airport) -> Unit,
+    onFlyNextLeg: (Airport, AircraftSpec?) -> Unit,
+    onOpenDetail: (Destination.RouteDetail) -> Unit,
     modifier: Modifier = Modifier,
     /** True while the "Log a flight" shortcut is pending; see [onAddFlightOpened]. */
     openAddFlight: Boolean = false,
@@ -93,6 +96,18 @@ fun LogbookRoute(
                         onFlownConfirmed = {},
                         onOpenAirport = onOpenAirport,
                         alreadyFlown = true,
+                        onFlyNextLeg = onFlyNextLeg,
+                        onFlyReturnLeg = { r ->
+                            onOpenDetail(
+                                Destination.RouteDetail(
+                                    departureIcao = r.destinationIcao,
+                                    destinationIcao = r.departureIcao,
+                                    aircraftId = r.aircraftId,
+                                    distanceNm = r.distanceNm,
+                                    alreadyFlown = false,
+                                ),
+                            )
+                        },
                     )
                 }
             },

@@ -52,6 +52,8 @@ data class RouteDetailUiState(
     /** Weather for each end, once fetched. Null means not yet resolved — not necessarily unavailable. */
     val departureMetar: Metar? = null,
     val destinationMetar: Metar? = null,
+    val departureVisits: Int = 0,
+    val destinationVisits: Int = 0,
     /**
      * The shortest runway this airframe can leave from, in feet. An end below it
      * is marked, exactly as the Plan card marks one.

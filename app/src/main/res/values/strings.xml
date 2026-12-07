@@ -554,6 +554,8 @@
     <!-- Actions -->
     <string name="route_detail_action_mark_flown">Mark as flown</string>
     <string name="route_detail_action_marked_flown">Marked as flown</string>
+    <string name="route_detail_action_next_leg">Plan next leg</string>
+    <string name="route_detail_action_return_leg">Fly return leg</string>
     <string name="route_detail_action_copy">Copy plan</string>
     <string name="route_detail_action_skyvector">SkyVector</string>
     <string name="route_detail_action_simbrief">SimBrief</string>
@@ -572,11 +574,18 @@
     <string name="airports_title">Airports</string>
     <string name="airports_action_random">Random</string>
     <string name="airports_random_header">Random 50</string>
+    <string name="airport_row_visits">%1$s×</string>
+    <plurals name="airport_visited_count">
+        <item quantity="one">Visited once</item>
+        <item quantity="other">Visited %1$s times</item>
+    </plurals>
 
     <!-- Airport detail (E2) -->
     <string name="airport_detail_not_found_title">Airport not found</string>
     <string name="airport_detail_not_found_message">This airport may have been removed from the dataset.</string>
     <string name="airport_detail_fly_from_here">Fly from here</string>
+    <!-- Transition altitude in feet; always shown in ft matching flight-level conventions. -->
+    <string name="airport_detail_transition_altitude">TA %1$s ft</string>
     <!--
         Spoken for the runway diagram, which draws nothing a screen reader can
         read. %1$d is the number of ends drawn, %2$s their idents, comma-separated.

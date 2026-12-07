@@ -40,6 +40,7 @@ fun PlanRoute(
     onOpenSettings: () -> Unit,
     onOpenAirports: () -> Unit,
     onOpenRoute: (RouteRow) -> Unit,
+    onOpenDetail: (Destination.RouteDetail) -> Unit,
     onOpenAirport: (Airport) -> Unit,
     viewModel: PlanViewModel,
     modifier: Modifier = Modifier,
@@ -125,6 +126,18 @@ fun PlanRoute(
                         },
                         onFlownConfirmed = paneViewModel::clear,
                         onOpenAirport = onOpenAirport,
+                        onFlyNextLeg = { dest, ac -> viewModel.planNextLeg(dest, ac) },
+                        onFlyReturnLeg = { r ->
+                            onOpenDetail(
+                                Destination.RouteDetail(
+                                    departureIcao = r.destinationIcao,
+                                    destinationIcao = r.departureIcao,
+                                    aircraftId = r.aircraftId,
+                                    distanceNm = r.distanceNm,
+                                    alreadyFlown = false,
+                                ),
+                            )
+                        },
                     )
                 }
             },

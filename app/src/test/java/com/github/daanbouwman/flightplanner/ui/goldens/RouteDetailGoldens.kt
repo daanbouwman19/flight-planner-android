@@ -41,6 +41,8 @@ internal fun longHaulDetail(outline: WorldOutline) = with(PlanPreviewData.longHa
         finalBearingDeg = 96,
         departureRunways = PlanPreviewData.schipholRunways,
         requiredRunwayFt = 9_000,
+        departureVisits = 4,
+        destinationVisits = 1,
         loading = false,
     )
 }
@@ -75,6 +77,8 @@ class RouteDetailGoldens : GoldenSuite(subject = "route-detail", primaryState = 
                 onOpenAirport = {},
                 modifier = Modifier.padding(16.dp),
                 animateEntrance = false,
+                onFlyNextLeg = { _, _ -> },
+                onFlyReturnLeg = {},
                 hero = null,
             )
         }
@@ -100,5 +104,7 @@ class RouteDetailPaneGoldens : GoldenSuite(subject = "route-detail-pane", primar
         onMarkFlown = { false },
         onFlownConfirmed = {},
         onOpenAirport = {},
+        onFlyNextLeg = { _, _ -> },
+        onFlyReturnLeg = {},
     )
 }

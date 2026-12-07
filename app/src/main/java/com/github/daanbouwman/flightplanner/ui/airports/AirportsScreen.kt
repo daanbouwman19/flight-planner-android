@@ -217,7 +217,11 @@ internal fun AirportsContent(
                     item { SuggestionsHeader(stringResource(labelRes)) }
                 }
                 items(state.airports, key = { it.id }) { airport ->
-                    AirportRow(airport = airport, onClick = { onOpenAirport(airport) })
+                    AirportRow(
+                        airport = airport,
+                        visitCount = state.visitCounts[airport.icao] ?: 0,
+                        onClick = { onOpenAirport(airport) },
+                    )
                 }
             }
         }
@@ -235,6 +239,7 @@ private fun AirportsContentSuggestionsPreview() {
         AirportsContent(
             state = AirportsUiState(
                 airports = listOf(PlanPreviewData.schiphol, PlanPreviewData.kennedy, PlanPreviewData.haneda),
+                visitCounts = mapOf("EHAM" to 4, "KJFK" to 1),
             ),
             onQueryChange = {},
             onRandomize = {},

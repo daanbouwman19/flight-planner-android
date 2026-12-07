@@ -127,7 +127,11 @@ class PlanViewModel @Inject constructor(
 
     /** What an undo has to put back. */
     private class UndoLog(
-        val row: RouteRow,
+        val row: RouteRow?,
+        val departureIcao: String,
+        val arrivalIcao: String,
+        val aircraftId: Int,
+        val distanceNm: Int,
         val position: Int,
         val recordId: Long,
         val aircraftWasFlown: Boolean,
@@ -465,6 +469,24 @@ class PlanViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Atomically locks [departure] and, if non-null, selects [aircraft] in [PlanMode.SelectedAircraft]
+     * for continuing onto a follow-on leg without triggering two separate batch generations.
+     */
+    fun planNextLeg(departure: Airport, aircraft: AircraftSpec?) {
+        selection.update { current ->
+            if (aircraft != null) {
+                current.copy(
+                    lockedDeparture = departure,
+                    selectedAircraft = aircraft,
+                    mode = PlanMode.SelectedAircraft,
+                )
+            } else {
+                current.copy(lockedDeparture = departure)
+            }
+        }
+    }
+
     /** The ICAOs currently visible in the list, from [PlanScreen]'s `LazyListState`. */
     fun setVisibleIcaos(icaos: Set<String>) {
         visibleIcaos.value = icaos
@@ -583,6 +605,10 @@ class PlanViewModel @Inject constructor(
                 fleetRepository.setFlown(row.aircraft.id, flown = true)
                 UndoLog(
                     row = row,
+                    departureIcao = row.departure.icao,
+                    arrivalIcao = row.destination.icao,
+                    aircraftId = row.aircraft.id,
+                    distanceNm = row.distanceNm,
                     position = position,
                     recordId = recordId,
                     aircraftWasFlown = previous?.flown ?: false,
@@ -631,6 +657,63 @@ class PlanViewModel @Inject constructor(
     }
 
     /**
+     * Logs a leg even if it is not present in the current Plan batch (e.g. a chained
+     * return leg opened from Route Detail or Logbook) and records an [UndoLog] so
+     * Plan's undo snackbar can still reverse the logbook and aircraft state.
+     */
+    fun markFlownRoute(
+        departureIcao: String,
+        destinationIcao: String,
+        aircraftId: Int,
+        distanceNm: Int,
+    ) {
+        val matchingRow = routes.value.firstOrNull {
+            it.departure.icao == departureIcao &&
+                it.destination.icao == destinationIcao &&
+                it.aircraft.id == aircraftId
+        }
+        if (matchingRow != null) {
+            markFlown(matchingRow)
+            return
+        }
+        viewModelScope.launch {
+            val generation = selection.value.generation
+            val logged = runCatchingCancellable {
+                val previous = fleetRepository.byId(aircraftId)
+                val recordId = logbookRepository.add(
+                    FlightRecord(
+                        id = 0,
+                        departureIcao = departureIcao,
+                        arrivalIcao = destinationIcao,
+                        aircraftId = aircraftId,
+                        date = LocalDate.now().toString(),
+                        distanceNm = distanceNm,
+                    ),
+                )
+                fleetRepository.setFlown(aircraftId, flown = true)
+                UndoLog(
+                    row = null,
+                    departureIcao = departureIcao,
+                    arrivalIcao = destinationIcao,
+                    aircraftId = aircraftId,
+                    distanceNm = distanceNm,
+                    position = -1,
+                    recordId = recordId,
+                    aircraftWasFlown = previous?.flown ?: false,
+                    aircraftDateFlown = previous?.dateFlown,
+                    generation = generation,
+                )
+            }.getOrElse { failure ->
+                Log.e(TAG, "Marking $departureIcao to $destinationIcao flown failed", failure)
+                _events.trySend(PlanEvent.FlightLogFailed)
+                return@launch
+            }
+            undoLog = logged
+            _events.trySend(PlanEvent.FlightLogged(departureIcao, destinationIcao))
+        }
+    }
+
+    /**
      * Puts a row back where it was, but only if it still belongs there.
      *
      * A batch generated since the row left is a different list under different
@@ -649,7 +732,7 @@ class PlanViewModel @Inject constructor(
     }
 
     /**
-     * Reverses the last [markFlown].
+     * Reverses the last [markFlown] or [markFlownRoute].
      *
      * The airframe is restored to the exact state it was in, date included —
      * an aircraft first flown in 2019 must not come back stamped with today.
@@ -664,35 +747,35 @@ class PlanViewModel @Inject constructor(
         // retraction that waits on two writes reads as a second thing going wrong.
         // [restore] declines if the batch has changed since; the database is
         // reversed either way, because the flight was logged either way.
-        restore(log.row, log.position, log.generation)
+        log.row?.let { restore(it, log.position, log.generation) }
 
         viewModelScope.launch {
             runCatchingCancellable {
                 logbookRepository.delete(
                     FlightRecord(
                         id = log.recordId,
-                        departureIcao = log.row.departure.icao,
-                        arrivalIcao = log.row.destination.icao,
-                        aircraftId = log.row.aircraft.id,
+                        departureIcao = log.departureIcao,
+                        arrivalIcao = log.arrivalIcao,
+                        aircraftId = log.aircraftId,
                         date = LocalDate.now().toString(),
-                        distanceNm = log.row.distanceNm,
+                        distanceNm = log.distanceNm,
                     ),
                 )
                 if (log.aircraftWasFlown) {
                     val on = runCatching { LocalDate.parse(log.aircraftDateFlown) }.getOrNull()
                     if (on != null) {
-                        fleetRepository.setFlown(log.row.aircraft.id, flown = true, on = on)
+                        fleetRepository.setFlown(log.aircraftId, flown = true, on = on)
                     } else {
-                        fleetRepository.setFlown(log.row.aircraft.id, flown = true)
+                        fleetRepository.setFlown(log.aircraftId, flown = true)
                     }
                 } else {
-                    fleetRepository.setFlown(log.row.aircraft.id, flown = false)
+                    fleetRepository.setFlown(log.aircraftId, flown = false)
                 }
             }.onFailure {
                 // The row is already back on screen, so the user's intent has been
                 // honoured visually; what is left is a logbook row that should not
                 // be there, which the Logbook screen can delete.
-                Log.e(TAG, "Undoing the log entry for ${log.row.departure.icao} failed", it)
+                Log.e(TAG, "Undoing the log entry for ${log.departureIcao} failed", it)
             }
         }
     }

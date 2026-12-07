@@ -141,6 +141,7 @@ fun FlightPlannerNavHost(
                                     ),
                                 )
                             },
+                            onOpenDetail = { detailRoute -> navController.navigateToDetail(detailRoute) },
                             onOpenAirport = { airport -> navController.navigateToAirportDetail(airport.id) },
                             viewModel = hiltViewModel(navController.planGraphEntry(entry)),
                         )
@@ -164,13 +165,30 @@ fun FlightPlannerNavHost(
                             route = detail,
                             onBack = { navController.popBackStack() },
                             onMarkFlown = {
-                                planViewModel.markFlown(
+                                planViewModel.markFlownRoute(
                                     departureIcao = detail.departureIcao,
                                     destinationIcao = detail.destinationIcao,
                                     aircraftId = detail.aircraftId,
+                                    distanceNm = detail.distanceNm,
                                 )
+                                true
                             },
                             onOpenAirport = { airport -> navController.navigateToAirportDetail(airport.id) },
+                            onFlyNextLeg = { destination, aircraft ->
+                                planViewModel.planNextLeg(destination, aircraft)
+                                navController.popBackStack(Destination.Plan, inclusive = false)
+                            },
+                            onFlyReturnLeg = {
+                                navController.navigateToDetail(
+                                    Destination.RouteDetail(
+                                        departureIcao = detail.destinationIcao,
+                                        destinationIcao = detail.departureIcao,
+                                        aircraftId = detail.aircraftId,
+                                        distanceNm = detail.distanceNm,
+                                        alreadyFlown = false,
+                                    ),
+                                )
+                            },
                             onOpenImmersiveGlobe = if (globeAvailable) {
                                 { navController.navigateToImmersiveGlobe(detail) }
                             } else {
@@ -252,7 +270,8 @@ fun FlightPlannerNavHost(
                     onFlyFromHere = { airport -> navController.flyFromHere(airport, planViewModel) },
                 )
             }
-            composable<Destination.Logbook> {
+            composable<Destination.Logbook> { entry ->
+                val planViewModel: PlanViewModel = hiltViewModel(navController.planGraphEntry(entry))
                 LogbookRoute(
                     onOpenSettings = openSettings,
                     // The "Log a flight" shortcut. The request stays pending
@@ -274,6 +293,11 @@ fun FlightPlannerNavHost(
                         )
                     },
                     onOpenAirport = { airport -> navController.navigateToAirportDetail(airport.id) },
+                    onFlyNextLeg = { destination, aircraft ->
+                        planViewModel.planNextLeg(destination, aircraft)
+                        navController.navigateToTopLevel(TopLevelDestination.PLAN)
+                    },
+                    onOpenDetail = { detailRoute -> navController.navigateToDetail(detailRoute) },
                 )
             }
             composable<Destination.Stats> {

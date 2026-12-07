@@ -68,6 +68,17 @@ private class FakeLogbookRepository(initial: List<FlightRecord> = emptyList()) :
     val state = MutableStateFlow(initial)
     override fun observeAll(): Flow<List<FlightRecord>> = state
     override fun observeCount(): Flow<Int> = state.map { it.size }
+    override fun observeVisitedAirportCounts(): Flow<Map<String, Int>> = state.map { rows ->
+        buildMap {
+            for (row in rows) {
+                put(row.departureIcao, (get(row.departureIcao) ?: 0) + 1)
+                put(row.arrivalIcao, (get(row.arrivalIcao) ?: 0) + 1)
+            }
+        }
+    }
+    override fun observeVisitCount(icao: String): Flow<Int> = state.map { rows ->
+        rows.count { it.departureIcao == icao } + rows.count { it.arrivalIcao == icao }
+    }
     override suspend fun all(): List<FlightRecord> = state.value
     override suspend fun page(limit: Int, offset: Int): List<FlightRecord> = state.value.drop(offset).take(limit)
     override suspend fun add(record: FlightRecord): Long {

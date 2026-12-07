@@ -18,6 +18,12 @@ interface LogbookRepository {
 
     fun observeCount(): Flow<Int>
 
+    /** Visit count per ICAO code across both departure and arrival ends of logged flights. */
+    fun observeVisitedAirportCounts(): Flow<Map<String, Int>>
+
+    /** Total departure + arrival appearances of [icao] in the logbook. */
+    fun observeVisitCount(icao: String): Flow<Int>
+
     suspend fun all(): List<FlightRecord>
 
     suspend fun page(limit: Int, offset: Int): List<FlightRecord>
@@ -56,6 +62,13 @@ internal class DefaultLogbookRepository @Inject constructor(
             .flowOn(Dispatchers.Default)
 
     override fun observeCount(): Flow<Int> = flightLogDao.observeCount()
+
+    override fun observeVisitedAirportCounts(): Flow<Map<String, Int>> =
+        flightLogDao.observeVisitedAirportCounts()
+            .map { rows -> rows.associate { it.icao to it.visits } }
+            .flowOn(Dispatchers.Default)
+
+    override fun observeVisitCount(icao: String): Flow<Int> = flightLogDao.observeVisitCount(icao)
 
     override suspend fun all(): List<FlightRecord> = flightLogDao.all().map { it.toRecord() }
 

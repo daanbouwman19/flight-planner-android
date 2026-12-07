@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
+import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
 import com.github.daanbouwman.flightplanner.di.DefaultDispatcher
 import com.github.daanbouwman.flightplanner.index.AirportIndexProvider
 import com.github.daanbouwman.flightplanner.model.Airport
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,6 +36,7 @@ data class AirportsUiState(
     /** True when [airports] is a Random-50 batch rather than suggestions or ranked matches. */
     val isRandomBatch: Boolean = false,
     val searchScope: SearchScope = SearchScope.Full,
+    val visitCounts: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -54,6 +57,7 @@ data class AirportsUiState(
 class AirportsViewModel @Inject constructor(
     private val indexProvider: AirportIndexProvider,
     private val airportRepository: AirportRepository,
+    logbookRepository: LogbookRepository,
     @param:DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
@@ -72,13 +76,21 @@ class AirportsViewModel @Inject constructor(
     private val scope: StateFlow<SearchScope> =
         airportSearchScope(viewModelScope, airportRepository, stopTimeoutMillis = STOP_TIMEOUT_MILLIS)
 
-    val state: StateFlow<AirportsUiState> = combine(query, ranked, randomBatch, scope) {
-            currentQuery, rankedList, random, searchScope ->
+    private val visitCounts: StateFlow<Map<String, Int>> = logbookRepository.observeVisitedAirportCounts()
+        .catch { failure ->
+            Log.w(TAG, "Observing visited airport counts failed", failure)
+            emit(emptyMap())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val state: StateFlow<AirportsUiState> = combine(query, ranked, randomBatch, scope, visitCounts) {
+            currentQuery, rankedList, random, searchScope, visits ->
         AirportsUiState(
             query = currentQuery,
             airports = random ?: rankedList,
             isRandomBatch = random != null,
             searchScope = searchScope,
+            visitCounts = visits,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), AirportsUiState())
 
