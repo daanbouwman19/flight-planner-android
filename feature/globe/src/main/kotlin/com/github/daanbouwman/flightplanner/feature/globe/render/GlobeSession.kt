@@ -7,6 +7,9 @@ import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -248,6 +251,8 @@ internal class GlobeSession private constructor(
 
         private val handler = Handler(Looper.getMainLooper())
 
+        private val backendLock = Any()
+
         private var instance: GlobeSession? = null
         private var attachedViews = 0
         private var support: GlobeStatus? = null
@@ -256,11 +261,21 @@ internal class GlobeSession private constructor(
         internal var preferredBackend: GlobeBackend = GlobeBackend.AUTO
             private set
 
+        internal var backendVersion: Int by mutableIntStateOf(0)
+            private set
+
         internal fun setPreferredBackend(backend: GlobeBackend) {
-            if (preferredBackend == backend) return
-            preferredBackend = backend
-            support = null
-            forceTeardown()
+            val changed = synchronized(backendLock) {
+                if (preferredBackend == backend) {
+                    false
+                } else {
+                    preferredBackend = backend
+                    support = null
+                    backendVersion++
+                    true
+                }
+            }
+            if (changed) forceTeardown()
         }
 
         /** What the session was showing, across a [forceTeardown]. See [reacquireIfNeeded]. */
@@ -398,8 +413,8 @@ internal class GlobeSession private constructor(
          * first use rather than at startup: nothing here may run before the
          * first frame.
          */
-        fun support(context: Context): GlobeStatus = support ?: resolveSupport(context).also {
-            support = it
+        fun support(context: Context): GlobeStatus = synchronized(backendLock) {
+            support ?: resolveSupport(context).also { support = it }
         }
 
         /**
@@ -412,7 +427,28 @@ internal class GlobeSession private constructor(
          * contrary and wins.
          */
         internal fun markNoRenderer() {
-            if (instance == null) support = GlobeStatus.NoRenderer
+            synchronized(backendLock) {
+                if (instance == null) support = GlobeStatus.NoRenderer
+            }
+        }
+
+        /**
+         * Atomically marks [GlobeStatus.NoRenderer] only if [preferredBackend] still
+         * matches [probedBackend], preventing an in-flight probe on `VULKAN` from
+         * disabling a subsequent switch to `OPENGL`.
+         */
+        internal fun markNoRendererForBackend(probedBackend: GlobeBackend) {
+            synchronized(backendLock) {
+                if (instance == null && preferredBackend == probedBackend) {
+                    support = GlobeStatus.NoRenderer
+                }
+            }
+        }
+
+        internal fun supportForTesting(): GlobeStatus? = synchronized(backendLock) { support }
+
+        internal fun seedSupportForTesting(status: GlobeStatus?) {
+            synchronized(backendLock) { support = status }
         }
 
         private fun resolveSupport(context: Context): GlobeStatus {
@@ -445,8 +481,9 @@ internal class GlobeSession private constructor(
             instance?.let { return it }
 
             if (support(context) != GlobeStatus.Available) return null
-            val engine = createEngine() ?: run {
-                support = GlobeStatus.NoRenderer
+            val requested = preferredBackend
+            val engine = createEngine(requested) ?: run {
+                markNoRendererForBackend(requested)
                 return null
             }
             return GlobeSession(context.applicationContext, engine).also { instance = it }
@@ -492,17 +529,17 @@ internal class GlobeSession private constructor(
             }
         }
 
-        private fun createEngine(): Engine? {
+        private fun createEngine(requested: GlobeBackend): Engine? {
             val loaded = runCatching { Filament.init() }
                 .onFailure { Log.e(TAG, "Filament native library failed to load", it) }
                 .isSuccess
             if (!loaded) return null
 
-            for (backend in preferredBackend.engineBackends()) {
+            for (backend in requested.engineBackends()) {
                 val engine = runCatching { Engine.Builder().backend(backend).build() }.getOrNull()
                 if (engine != null) return engine
             }
-            Log.e(TAG, "no Filament backend could be created for $preferredBackend")
+            Log.e(TAG, "no Filament backend could be created for $requested")
             return null
         }
     }

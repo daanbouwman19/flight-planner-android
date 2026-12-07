@@ -227,6 +227,17 @@ internal fun gustFlutterAmplitudeDeg(speedKt: Int, gustKt: Int?, variable: Boole
     return if (variable) base + boost * ExtraVariableGustDeg else base + boost * ExtraSteadyGustDeg
 }
 
+/**
+ * Whether gust lifting animation should run for wind [speedKt] and optional [gustKt].
+ * Evaluated independently of the sustained-wind sway threshold so light winds with
+ * strong gusts (e.g. `3G15`) still pulse the sock's extension when above [SurfaceWind.SockLimpKt].
+ */
+internal fun isGustAnimationEnabled(
+    speedKt: Int,
+    gustKt: Int?,
+    reduceMotion: Boolean,
+): Boolean = !reduceMotion && gustKt != null && gustKt > speedKt && gustKt > SurfaceWind.SockLimpKt
+
 internal const val GustPulseMillis: Int = 2_400
 private const val MaxGustSpreadKt = 20f
 private const val BaseSteadyFlutterDeg = 4.5f

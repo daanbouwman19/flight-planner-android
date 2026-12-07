@@ -36,9 +36,9 @@ data class RouteRequest(
     /** Suppresses trivially short hops. Absent in the desktop app. */
     val minDistanceNm: Int? = null,
     val requireHardSurface: Boolean = false,
-    /** Restricts both ends to airports with a real ICAO code. */
+    /** Restricts both ends (or the destination when [lockedDepartureIcao] is set) to airports with a real ICAO code. */
     val icaoOnly: Boolean = false,
-    /** Restricts both ends to airports with scheduled commercial air service. */
+    /** Restricts both ends (or the destination when [lockedDepartureIcao] is set) to airports with scheduled commercial air service. */
     val scheduledServiceOnly: Boolean = false,
 )
 
@@ -159,9 +159,9 @@ class RouteGenerator(
         random: Random,
     ): GeneratedRoute? {
         val departure = if (lockedSlot >= 0) {
-            // A locked departure is honoured even if the airframe cannot really
-            // depart from it; the UI surfaces the runway lengths so the user can
-            // see the conflict rather than being handed an empty list.
+            // A locked departure (airport detail "Fly from here", chained next leg) is
+            // honoured even when its runway, ICAO status, or scheduled-service status
+            // falls outside the filter; destinations still pass `satisfies(request)`.
             lockedSlot
         } else {
             pickDeparture(candidate, request, random) ?: return null

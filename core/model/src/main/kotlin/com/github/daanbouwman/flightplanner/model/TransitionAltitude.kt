@@ -67,8 +67,8 @@ object TransitionAltitudes {
 
         // Western, Northern & Central Europe
         "NL" to 3_000,
-        "BE" to 5_000,
-        "LU" to 4_500,
+        "BE" to 4_500,
+        "LU" to 5_000,
         "DE" to 5_000,
         "FR" to 5_000,
         "IE" to 5_000,

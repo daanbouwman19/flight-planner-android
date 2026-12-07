@@ -11,6 +11,7 @@ import com.github.daanbouwman.flightplanner.model.WeatherIntensity
 import com.github.daanbouwman.flightplanner.model.WeatherPhenomenon
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tan
@@ -467,9 +468,11 @@ internal const val MinDriftFactor: Float = 0.45f
  * `travel` preserves an exact integer number of frame crossings per cycle so `RepeatMode.Restart`
  * never jumps when resetting from `1f` to `0f`.
  */
+internal const val MinDriftComponent: Float = 1e-3f
+
 internal fun effectiveDriftPeriodMillis(windSpeedKt: Int, driftComponent: Float): Int {
     val crossFactor = abs(driftComponent).coerceIn(0f, 1f)
-    if (windSpeedKt <= 0 || crossFactor <= 1e-3f) return 0
+    if (windSpeedKt <= 0 || crossFactor <= MinDriftComponent) return 0
     val scaled = (ReferenceDriftPeriodMillis * ReferenceWindKt / (windSpeedKt * crossFactor)).roundToInt()
     return scaled.coerceIn(MinDriftPeriodMillis, MaxDriftPeriodMillis)
 }
@@ -497,14 +500,45 @@ internal fun gustSurgeFactor(windSpeedKt: Int?, windGustKt: Int?): Float {
  * Smooth periodic gust displacement (fraction of frame width) for [phase] in `0f..1f`.
  * Strictly zero at `0f` and `1f` so additive gust pulsing stays seamless across restarts.
  */
-internal fun gustOffsetFraction(phase: Float, surge: Float): Float {
+internal fun gustOffsetFraction(phase: Float, surge: Float): Float =
+    unboundedGustWave(phase) * MaxGustOffsetFraction * surge.coerceIn(0f, 1f)
+
+/**
+ * Bounds gust surge amplitude against steady drift speed so total travel
+ * `driftProgress * crossings + boundedGustOffsetFraction(...)` remains monotonically
+ * non-decreasing downwind across the entire cycle.
+ */
+internal fun boundedGustOffsetFraction(
+    phase: Float,
+    surge: Float,
+    crossings: Int,
+    driftPeriodMillis: Int,
+): Float {
     val clampedSurge = surge.coerceIn(0f, 1f)
-    if (clampedSurge <= 0f) return 0f
+    if (clampedSurge <= 0f || crossings <= 0 || driftPeriodMillis <= 0) return 0f
+    // Ensure d(driftProgress * crossings)/dt + d(gustOffset)/dt >= 0:
+    // crossings / driftPeriod >= amplitude * MaxGustWaveSlope / GustPeriodMillis.
+    val maxMonotonicAmplitude =
+        ((crossings.toFloat() * GustPeriodMillis) / (driftPeriodMillis.toFloat() * MaxGustWaveSlope)) * 0.9f
+    val amplitude = minOf(MaxGustOffsetFraction * clampedSurge, maxMonotonicAmplitude)
+    return unboundedGustWave(phase) * amplitude
+}
+
+/** Total downwind frame-width travel for a deck at [driftProgress] and [gustPhase]. */
+internal fun deckTravelFraction(
+    driftProgress: Float,
+    crossings: Int,
+    gustPhase: Float,
+    gustSurge: Float,
+    driftPeriodMillis: Int,
+): Float = driftProgress * crossings +
+    boundedGustOffsetFraction(gustPhase, gustSurge, crossings, driftPeriodMillis)
+
+private fun unboundedGustWave(phase: Float): Float {
     val clampedPhase = phase.coerceIn(0f, 1f)
     if (clampedPhase == 0f || clampedPhase == 1f) return 0f
     val angle = 2.0 * PI * clampedPhase
-    val wave = 0.72 * sin(angle) + 0.28 * sin(2.0 * angle)
-    return (wave * MaxGustOffsetFraction * clampedSurge).toFloat()
+    return (0.72 * sin(angle) + 0.28 * sin(2.0 * angle)).toFloat()
 }
 
 /** Fraction of the ground band covered by a surface snow cap for [depthInches]. */
@@ -517,6 +551,7 @@ internal fun snowCapFraction(depthInches: Double?): Float {
 internal const val GustPeriodMillis: Int = 4_200
 private const val MaxGustSpreadKt = 20f
 private const val MaxGustOffsetFraction = 0.045f
+private val MaxGustWaveSlope: Float = (2.0 * PI * (0.72 + 2.0 * 0.28)).toFloat()
 private const val DefaultSnowCapFraction = 0.30f
 private const val MinSnowCapFraction = 0.25f
 private const val MaxSnowCapFraction = 0.68f
@@ -1148,3 +1183,129 @@ private const val MaxPrecipGauge = 1.25f
  * read as pen hatching rather than as rain.
  */
 internal fun precipitationMarkScale(speed: Int): Float = speed / MedianPrecipSpeed.toFloat()
+
+// ---------------------------------------------------------------------------
+// Surface / ground geometry
+// ---------------------------------------------------------------------------
+
+internal data class GroundPoint(val x: Float, val y: Float)
+
+internal data class GroundSegment(
+    val startX: Float,
+    val startY: Float,
+    val endX: Float,
+    val endY: Float,
+)
+
+internal data class SnowDriftProfile(
+    val ridgePoints: List<GroundPoint>,
+    val leftBaseY: Float,
+    val glazeDepthPx: Float,
+)
+
+internal fun dryGroundTicks(
+    width: Float,
+    airBottom: Float,
+    groundHeight: Float,
+    stepPx: Float,
+    tickHeightPx: Float,
+    slantPx: Float,
+): List<GroundSegment> {
+    if (width <= 0f || groundHeight <= 0f || stepPx <= 0f) return emptyList()
+    val segments = mutableListOf<GroundSegment>()
+    var x = stepPx * 0.5f
+    var index = 0
+    while (x < width) {
+        val yTop = airBottom + groundHeight * (0.18f + (index % 3) * 0.14f)
+        val slant = if (index % 2 == 0) slantPx else -slantPx
+        segments += GroundSegment(x, yTop, x + slant, yTop + tickHeightPx)
+        x += stepPx
+        index++
+    }
+    return segments
+}
+
+internal fun wetGroundSegments(
+    width: Float,
+    airBottom: Float,
+    groundHeight: Float,
+): List<GroundSegment> {
+    if (width <= 0f || groundHeight <= 0f) return emptyList()
+    val bands = floatArrayOf(0.20f, 0.36f, 0.26f)
+    val segments = 3
+    val span = width / segments
+    return (0 until segments).map { i ->
+        val startX = i * span + span * 0.14f
+        val endX = (i + 1) * span - span * 0.18f
+        val y = airBottom + groundHeight * bands[i % bands.size]
+        GroundSegment(startX, y, endX, y)
+    }
+}
+
+internal fun snowDriftProfile(
+    width: Float,
+    airBottom: Float,
+    groundHeight: Float,
+    depthInches: Double?,
+    stepPx: Float,
+): SnowDriftProfile {
+    val cap = groundHeight * snowCapFraction(depthInches)
+    val driftAmplitude = (groundHeight * 0.08f).coerceAtMost(cap * 0.35f)
+    val safeStep = stepPx.coerceAtLeast(4f)
+    val points = mutableListOf<GroundPoint>()
+    var x = width
+    while (x > 0f) {
+        val phase = (x / width) * 2.0 * PI * 2.5
+        val y = airBottom + cap + cos(phase).toFloat() * driftAmplitude
+        points += GroundPoint(x, y)
+        x -= safeStep
+    }
+    return SnowDriftProfile(
+        ridgePoints = points,
+        leftBaseY = airBottom + cap + driftAmplitude,
+        glazeDepthPx = cap + driftAmplitude,
+    )
+}
+
+internal fun frostGroundSpikes(
+    width: Float,
+    airBottom: Float,
+    groundHeight: Float,
+    stepPx: Float,
+    spikePx: Float,
+): List<GroundSegment> {
+    if (width <= 0f || groundHeight <= 0f || stepPx <= 0f) return emptyList()
+    val segments = mutableListOf<GroundSegment>()
+    var x = stepPx * 0.5f
+    var index = 0
+    while (x < width) {
+        val reach = if (index % 2 == 0) spikePx else spikePx * 0.65f
+        segments += GroundSegment(x, airBottom, x + reach * 0.45f, airBottom + reach)
+        segments += GroundSegment(x, airBottom, x - reach * 0.35f, airBottom + reach * 0.8f)
+        x += stepPx
+        index++
+    }
+    return segments
+}
+
+internal fun icyGroundStreaks(
+    width: Float,
+    airBottom: Float,
+    glazeDepthPx: Float,
+    stepPx: Float,
+): List<GroundSegment> {
+    if (width <= 0f || glazeDepthPx <= 0f || stepPx <= 0f) return emptyList()
+    val segments = mutableListOf<GroundSegment>()
+    val streakDx = glazeDepthPx * 0.7f
+    var x = stepPx * 0.4f
+    while (x < width) {
+        segments += GroundSegment(
+            startX = x,
+            startY = airBottom + glazeDepthPx * 0.14f,
+            endX = (x - streakDx).coerceAtLeast(0f),
+            endY = airBottom + glazeDepthPx * 0.82f,
+        )
+        x += stepPx
+    }
+    return segments
+}

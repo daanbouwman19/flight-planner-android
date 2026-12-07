@@ -238,7 +238,7 @@ fun SkyProfile(
     } else {
         0
     }
-    val gustSurge = if (airKnown && decks.isNotEmpty() && driftSign != 0f) {
+    val gustSurge = if (airKnown && decks.isNotEmpty() && driftPeriod > 0) {
         gustSurgeFactor(metar?.windSpeedKt, metar?.windGustKt)
     } else {
         0f
@@ -525,7 +525,6 @@ fun SkyProfile(
                     clipRect(left = 0f, right = size.width, bottom = airBottom) {
                         val period = size.width
                         val driftProgress = driftPhase.value
-                        val gustOffset = gustOffsetFraction(gustPhase.value, gustSurge)
                         deckShapes.forEach { shape ->
                             val body = band.cloudBody.copy(alpha = shape.opacity)
                             val brush = Brush.verticalGradient(
@@ -543,7 +542,13 @@ fun SkyProfile(
                             // number of crossings per master cycle and gust surge
                             // vanishes at phase 0 and 1, so wrapping at cycle end
                             // is seamless with zero snap.
-                            val travel = (driftProgress * shape.crossings + gustOffset) * driftSign
+                            val travel = deckTravelFraction(
+                                driftProgress = driftProgress,
+                                crossings = shape.crossings,
+                                gustPhase = gustPhase.value,
+                                gustSurge = gustSurge,
+                                driftPeriodMillis = driftPeriod,
+                            ) * driftSign
                             val offset = ((travel % 1f) + 1f) % 1f * period
                             // Twice, one period apart: what leaves the right edge is
                             // already re-entering on the left, so the restart at the
@@ -1009,78 +1014,73 @@ private fun buildGroundGeometry(
                 val path = Path()
                 val step = DryGrainStepDp.dp.toPx()
                 val tickHeight = (groundHeight * 0.22f).coerceAtMost(3.dp.toPx())
-                var x = step * 0.5f
-                var index = 0
-                while (x < width) {
-                    val yTop = airBottom + groundHeight * (0.18f + (index % 3) * 0.14f)
-                    val slant = if (index % 2 == 0) 0.8.dp.toPx() else -0.8.dp.toPx()
-                    path.moveTo(x, yTop)
-                    path.lineTo(x + slant, yTop + tickHeight)
-                    x += step
-                    index++
+                dryGroundTicks(
+                    width = width,
+                    airBottom = airBottom,
+                    groundHeight = groundHeight,
+                    stepPx = step,
+                    tickHeightPx = tickHeight,
+                    slantPx = 0.8.dp.toPx(),
+                ).forEach { seg ->
+                    path.moveTo(seg.startX, seg.startY)
+                    path.lineTo(seg.endX, seg.endY)
                 }
                 GroundGeometry(accentPath = path)
             }
             GroundCondition.Wet -> {
                 val path = Path()
-                val bands = floatArrayOf(0.20f, 0.36f, 0.26f)
-                val segments = 3
-                val span = width / segments
-                for (i in 0 until segments) {
-                    val startX = i * span + span * 0.14f
-                    val endX = (i + 1) * span - span * 0.18f
-                    val y = airBottom + groundHeight * bands[i % bands.size]
-                    path.moveTo(startX, y)
-                    path.lineTo(endX, y)
+                wetGroundSegments(
+                    width = width,
+                    airBottom = airBottom,
+                    groundHeight = groundHeight,
+                ).forEach { seg ->
+                    path.moveTo(seg.startX, seg.startY)
+                    path.lineTo(seg.endX, seg.endY)
                 }
                 GroundGeometry(accentPath = path)
             }
             is GroundCondition.Snow -> {
-                val cap = groundHeight * snowCapFraction(condition.depthInches)
-                val driftAmplitude = (groundHeight * 0.08f).coerceAtMost(cap * 0.35f)
-                val step = SnowSampleStepDp.dp.toPx().coerceAtLeast(4f)
+                val profile = snowDriftProfile(
+                    width = width,
+                    airBottom = airBottom,
+                    groundHeight = groundHeight,
+                    depthInches = condition.depthInches,
+                    stepPx = SnowSampleStepDp.dp.toPx(),
+                )
                 val fill = Path().apply {
                     moveTo(0f, airBottom)
                     lineTo(width, airBottom)
-                    var x = width
-                    while (x > 0f) {
-                        val phase = (x / width) * 2.0 * PI * 2.5
-                        val y = airBottom + cap + cos(phase).toFloat() * driftAmplitude
-                        lineTo(x, y)
-                        x -= step
-                    }
-                    lineTo(0f, airBottom + cap + driftAmplitude)
+                    profile.ridgePoints.forEach { pt -> lineTo(pt.x, pt.y) }
+                    lineTo(0f, profile.leftBaseY)
                     close()
                 }
-                GroundGeometry(fillPath = fill, glazeDepthPx = cap + driftAmplitude)
+                GroundGeometry(fillPath = fill, glazeDepthPx = profile.glazeDepthPx)
             }
             GroundCondition.Frost -> {
                 val path = Path()
-                val step = FrostSpikeStepDp.dp.toPx()
-                val spike = (groundHeight * 0.18f).coerceAtMost(3.dp.toPx())
-                var x = step * 0.5f
-                var index = 0
-                while (x < width) {
-                    val reach = if (index % 2 == 0) spike else spike * 0.65f
-                    path.moveTo(x, airBottom)
-                    path.lineTo(x + reach * 0.45f, airBottom + reach)
-                    path.moveTo(x, airBottom)
-                    path.lineTo(x - reach * 0.35f, airBottom + reach * 0.8f)
-                    x += step
-                    index++
+                frostGroundSpikes(
+                    width = width,
+                    airBottom = airBottom,
+                    groundHeight = groundHeight,
+                    stepPx = FrostSpikeStepDp.dp.toPx(),
+                    spikePx = (groundHeight * 0.18f).coerceAtMost(3.dp.toPx()),
+                ).forEach { seg ->
+                    path.moveTo(seg.startX, seg.startY)
+                    path.lineTo(seg.endX, seg.endY)
                 }
                 GroundGeometry(accentPath = path, glazeDepthPx = groundHeight * 0.22f)
             }
             GroundCondition.Icy -> {
                 val path = Path()
                 val glazeDepth = groundHeight * 0.34f
-                val step = IcyStreakStepDp.dp.toPx()
-                val streakDx = glazeDepth * 0.7f
-                var x = step * 0.4f
-                while (x < width) {
-                    path.moveTo(x, airBottom + glazeDepth * 0.14f)
-                    path.lineTo((x - streakDx).coerceAtLeast(0f), airBottom + glazeDepth * 0.82f)
-                    x += step
+                icyGroundStreaks(
+                    width = width,
+                    airBottom = airBottom,
+                    glazeDepthPx = glazeDepth,
+                    stepPx = IcyStreakStepDp.dp.toPx(),
+                ).forEach { seg ->
+                    path.moveTo(seg.startX, seg.startY)
+                    path.lineTo(seg.endX, seg.endY)
                 }
                 GroundGeometry(accentPath = path, glazeDepthPx = glazeDepth)
             }

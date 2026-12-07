@@ -1,5 +1,6 @@
 package com.github.daanbouwman.flightplanner.feature.globe
 
+import com.github.daanbouwman.flightplanner.feature.globe.render.GlobeSession
 import com.google.android.filament.Engine
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -33,5 +34,28 @@ class GlobeBackendTest {
             featureLevel = "FEATURE_LEVEL_3",
         )
         vulkanReport.summary() shouldContain "Vulkan backend active"
+    }
+
+    @Test
+    fun `stale VULKAN probe failure does not mark NoRenderer after switching to OPENGL`() {
+        try {
+            setPreferredGlobeBackend(GlobeBackend.VULKAN)
+            GlobeSession.seedSupportForTesting(GlobeStatus.Available)
+
+            // User switches to OPENGL while the VULKAN probe is still finishing.
+            setPreferredGlobeBackend(GlobeBackend.OPENGL)
+            GlobeSession.seedSupportForTesting(GlobeStatus.Available)
+
+            // Stale VULKAN probe failure arrives late and must be ignored.
+            GlobeSession.markNoRendererForBackend(GlobeBackend.VULKAN)
+            GlobeSession.supportForTesting() shouldBe GlobeStatus.Available
+
+            // A failure for the active OPENGL preference does take effect.
+            GlobeSession.markNoRendererForBackend(GlobeBackend.OPENGL)
+            GlobeSession.supportForTesting() shouldBe GlobeStatus.NoRenderer
+        } finally {
+            setPreferredGlobeBackend(GlobeBackend.AUTO)
+            GlobeSession.seedSupportForTesting(null)
+        }
     }
 }

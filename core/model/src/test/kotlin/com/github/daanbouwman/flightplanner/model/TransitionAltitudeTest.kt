@@ -28,6 +28,8 @@ class TransitionAltitudeTest {
         TransitionAltitudes.forCountry("BR") shouldBe 6_000
         TransitionAltitudes.forCountry("DE") shouldBe 5_000
         TransitionAltitudes.forCountry("FR") shouldBe 5_000
+        TransitionAltitudes.forCountry("BE") shouldBe 4_500
+        TransitionAltitudes.forCountry("LU") shouldBe 5_000
         TransitionAltitudes.forCountry("NL") shouldBe 3_000
         TransitionAltitudes.forCountry("IN") shouldBe 4_000
     }

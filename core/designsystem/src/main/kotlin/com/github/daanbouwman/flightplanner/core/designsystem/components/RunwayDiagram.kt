@@ -167,7 +167,7 @@ fun RunwayDiagram(
     // being held out by something. A sock that waves in a calm is a decoration, and
     // the period shortens with speed because a real one snaps rather than swings.
     val flutterEnabled = !reduceMotion && wind != null && wind.speedKt > SurfaceWind.SockLimpKt
-    val gustEnabled = flutterEnabled && wind.gustKt != null && wind.gustKt > wind.speedKt
+    val gustEnabled = wind != null && isGustAnimationEnabled(wind.speedKt, wind.gustKt, reduceMotion)
     val flutter: State<Float> = if (!flutterEnabled) {
         remember { mutableFloatStateOf(0f) }
     } else {

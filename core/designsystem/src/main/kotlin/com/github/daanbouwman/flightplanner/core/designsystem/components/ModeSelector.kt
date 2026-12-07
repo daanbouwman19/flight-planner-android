@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -17,6 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
+import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 
 /** One choice in a [ModeSelector]. */
 @Immutable
@@ -38,6 +41,8 @@ data class ModeOption(
      */
     val contentDescription: String? = null,
     val enabled: Boolean = true,
+    /** Styles numeric chip labels in tabular chart numerals (e.g. distance presets). */
+    val useChartFigures: Boolean = false,
 )
 
 /**
@@ -100,6 +105,11 @@ fun ModeSelector(
                 label = {
                     Text(
                         text = option.count?.let { "${option.label} · $it" } ?: option.label,
+                        style = if (option.useChartFigures) {
+                            MaterialTheme.typography.labelLarge.asChartFigure()
+                        } else {
+                            LocalTextStyle.current
+                        },
                         // A guard, not the layout: chips are sized to their content
                         // and the row wraps, so this only bites for a label longer
                         // than the whole window.

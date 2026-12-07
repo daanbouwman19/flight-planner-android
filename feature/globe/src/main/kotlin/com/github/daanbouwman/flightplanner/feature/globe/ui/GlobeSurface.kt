@@ -59,6 +59,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.components.EmptySt
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.FlightMotion
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.LocalReduceMotion
 import com.github.daanbouwman.flightplanner.feature.globe.GlobeStatus
+import com.github.daanbouwman.flightplanner.feature.globe.LocalGlobeBackendReady
 import com.github.daanbouwman.flightplanner.feature.globe.R
 import com.github.daanbouwman.flightplanner.feature.globe.math.GlobeBandFit
 import com.github.daanbouwman.flightplanner.feature.globe.math.GlobeCamera
@@ -142,7 +143,8 @@ fun rememberGlobeAvailable(): Boolean = rememberGlobeStatus() == GlobeStatus.Ava
 @Composable
 fun rememberGlobeStatus(): GlobeStatus {
     val context = LocalContext.current
-    return remember(context) { GlobeSession.support(context) }
+    val backendVersion = GlobeSession.backendVersion
+    return remember(context, backendVersion) { GlobeSession.support(context) }
 }
 
 /**
@@ -465,8 +467,14 @@ private fun GlobeCanvas(
     //
     // The first frame therefore has no session and draws [content], which is the
     // still map that stays on top until the globe has something to show.
+    val backendReady = LocalGlobeBackendReady.current
+    val backendVersion = GlobeSession.backendVersion
     var held by remember(context) { mutableStateOf<GlobeSession?>(null) }
-    DisposableEffect(context) {
+    DisposableEffect(context, backendReady, backendVersion) {
+        if (!backendReady) {
+            held = null
+            return@DisposableEffect onDispose {}
+        }
         held = GlobeSession.acquire(context)
 
         // This composable does not go away when the app is backgrounded — only
@@ -966,7 +974,7 @@ class GlobeControlsHandle internal constructor(
     private val spatial: AnimationSpec<Float>,
     private val spatialFast: AnimationSpec<Float>,
 ) {
-    private var state: GlobeCameraState? = null
+    private var state: GlobeCameraState? by mutableStateOf(null)
     private var fitted: GlobeCamera? = null
 
     internal fun bind(state: GlobeCameraState, fitted: GlobeCamera) {

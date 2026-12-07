@@ -318,6 +318,36 @@ class RouteGeneratorGeographyTest {
     }
 
     @Test
+    fun `scheduledServiceOnly still honours explicit locked unscheduled departure while filtering destinations`() = runTest {
+        val index = buildIndex(
+            listOf(
+                TestAirport("UNSC", 52.0, 4.0, 10_000, scheduledService = false),
+                TestAirport("SCDA", 52.5, 4.5, 10_000, scheduledService = true),
+                TestAirport("UNSB", 52.3, 4.3, 10_000, scheduledService = false),
+            ),
+        )
+        val generator = RouteGenerator(index)
+        val fleet = listOf(aircraft(id = 1, rangeNm = 600, takeoffMeters = 1_000))
+
+        val routes = generator.generate(
+            RouteRequest(
+                RouteMode.AllAircraft,
+                fleet,
+                amount = 20,
+                lockedDepartureIcao = "UNSC",
+                scheduledServiceOnly = true,
+            ),
+            Random(91),
+        )
+
+        routes shouldHaveSize 20
+        routes.forEach { route ->
+            index.icaoOf(route.departureSlot) shouldBe "UNSC"
+            index.icaoOf(route.destinationSlot) shouldBe "SCDA"
+        }
+    }
+
+    @Test
     fun `requireHardSurface excludes soft-surface fields on both ends`() = runTest {
         val index = buildIndex(
             listOf(

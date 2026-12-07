@@ -494,4 +494,13 @@ class WindsockDragTest {
         gustyAmp shouldBeGreaterThan steadyAmp
         variableGusty shouldBeGreaterThan gustFlutterAmplitudeDeg(speedKt = 10, gustKt = null, variable = true)
     }
+
+    @Test
+    fun `gust animation activates independently of sustained flutter threshold when gusts exceed limp threshold`() {
+        isGustAnimationEnabled(speedKt = 3, gustKt = 15, reduceMotion = false) shouldBe true
+        isGustAnimationEnabled(speedKt = 8, gustKt = 15, reduceMotion = false) shouldBe true
+        isGustAnimationEnabled(speedKt = 2, gustKt = 3, reduceMotion = false) shouldBe false
+        isGustAnimationEnabled(speedKt = 10, gustKt = 10, reduceMotion = false) shouldBe false
+        isGustAnimationEnabled(speedKt = 3, gustKt = 15, reduceMotion = true) shouldBe false
+    }
 }

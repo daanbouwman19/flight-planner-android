@@ -119,8 +119,9 @@ object FilamentProbe {
 
         // The session would find this out on its first `acquire` and cache
         // it then; telling it now means Settings and the route detail agree
-        // with this report from the first screen rather than the first globe.
-        GlobeSession.markNoRenderer()
+        // with this report from the first screen rather than the first globe,
+        // provided the preference has not changed while this probe ran.
+        GlobeSession.markNoRendererForBackend(preferred)
         return FilamentReport(
             support = GlobeStatus.NoRenderer,
             nativeLibraryLoaded = true,
