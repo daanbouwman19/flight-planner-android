@@ -292,6 +292,116 @@ class RouteGeneratorGeographyTest {
             Random(3),
         ).shouldBeEmpty()
     }
+
+    @Test
+    fun `scheduledServiceOnly excludes unscheduled fields on both ends`() = runTest {
+        val index = buildIndex(
+            listOf(
+                TestAirport("SCDA", 52.0, 4.0, 10_000, scheduledService = true),
+                TestAirport("SCDB", 53.0, 5.0, 10_000, scheduledService = true),
+                TestAirport("UNSC", 52.5, 4.5, 10_000, scheduledService = false),
+            ),
+        )
+        val generator = RouteGenerator(index)
+        val fleet = listOf(aircraft(id = 1, rangeNm = 600, takeoffMeters = 1_000))
+
+        val routes = generator.generate(
+            RouteRequest(RouteMode.AllAircraft, fleet, amount = 40, scheduledServiceOnly = true),
+            Random(9),
+        )
+
+        routes shouldHaveSize 40
+        routes.forEach { route ->
+            index.hasScheduledService(route.departureSlot) shouldBe true
+            index.hasScheduledService(route.destinationSlot) shouldBe true
+        }
+    }
+
+    @Test
+    fun `scheduledServiceOnly still honours explicit locked unscheduled departure while filtering destinations`() = runTest {
+        val index = buildIndex(
+            listOf(
+                TestAirport("UNSC", 52.0, 4.0, 10_000, scheduledService = false),
+                TestAirport("SCDA", 52.5, 4.5, 10_000, scheduledService = true),
+                TestAirport("UNSB", 52.3, 4.3, 10_000, scheduledService = false),
+            ),
+        )
+        val generator = RouteGenerator(index)
+        val fleet = listOf(aircraft(id = 1, rangeNm = 600, takeoffMeters = 1_000))
+
+        val routes = generator.generate(
+            RouteRequest(
+                RouteMode.AllAircraft,
+                fleet,
+                amount = 20,
+                lockedDepartureIcao = "UNSC",
+                scheduledServiceOnly = true,
+            ),
+            Random(91),
+        )
+
+        routes shouldHaveSize 20
+        routes.forEach { route ->
+            index.icaoOf(route.departureSlot) shouldBe "UNSC"
+            index.icaoOf(route.destinationSlot) shouldBe "SCDA"
+        }
+    }
+
+    @Test
+    fun `requireHardSurface excludes soft-surface fields on both ends`() = runTest {
+        val index = buildIndex(
+            listOf(
+                TestAirport("HRDA", 52.0, 4.0, 10_000, hardSurface = true),
+                TestAirport("HRDB", 53.0, 5.0, 10_000, hardSurface = true),
+                TestAirport("GRAS", 52.5, 4.5, 10_000, hardSurface = false),
+            ),
+        )
+        val generator = RouteGenerator(index)
+        val fleet = listOf(aircraft(id = 1, rangeNm = 600, takeoffMeters = 1_000))
+
+        val routes = generator.generate(
+            RouteRequest(RouteMode.AllAircraft, fleet, amount = 40, requireHardSurface = true),
+            Random(10),
+        )
+
+        routes shouldHaveSize 40
+        routes.forEach { route ->
+            index.hasHardSurface(route.departureSlot) shouldBe true
+            index.hasHardSurface(route.destinationSlot) shouldBe true
+        }
+    }
+
+    @Test
+    fun `minDistanceNm excludes too-close neighbours during search without shrinking batches`() = runTest {
+        // FAR1..FAR2 sit ~300 NM from DEP1 while NEAR sits 30 NM away. Filtering
+        // minDistanceNm during search guarantees full batch size instead of dropping
+        // every time NEAR happens to be drawn.
+        val index = buildIndex(
+            listOf(
+                TestAirport("DEP1", 50.0, 0.0, 10_000),
+                TestAirport("NEAR", 50.5, 0.0, 10_000),
+                TestAirport("FAR1", 55.0, 0.0, 10_000),
+                TestAirport("FAR2", 45.0, 0.0, 10_000),
+            ),
+        )
+        val generator = RouteGenerator(index)
+        val shortFleet = listOf(aircraft(id = 1, rangeNm = 400, takeoffMeters = 1_000))
+        val longFleet = listOf(aircraft(id = 2, rangeNm = 2_000, takeoffMeters = 1_000))
+
+        val shortScan = generator.generate(
+            RouteRequest(RouteMode.AllAircraft, shortFleet, amount = 50, lockedDepartureIcao = "DEP1", minDistanceNm = 100),
+            Random(11),
+        )
+        shortScan shouldHaveSize 50
+        shortScan.forEach { it.distanceNm shouldBeGreaterThanOrEqual 100 }
+
+        val longRejection = generator.generate(
+            RouteRequest(RouteMode.AllAircraft, longFleet, amount = 50, lockedDepartureIcao = "DEP1", minDistanceNm = 100),
+            Random(12),
+        )
+        longRejection shouldHaveSize 50
+        longRejection.forEach { it.distanceNm shouldBeGreaterThanOrEqual 100 }
+    }
 }
 
 // --- small assertion helpers, kept local to avoid pulling in a matcher DSL ---

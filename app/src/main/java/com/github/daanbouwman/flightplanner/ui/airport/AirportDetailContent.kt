@@ -27,7 +27,9 @@ import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.model.Runway
+import com.github.daanbouwman.flightplanner.model.TransitionAltitudes
 import com.github.daanbouwman.flightplanner.routing.SurfaceWind
+import com.github.daanbouwman.flightplanner.ui.asFigure
 import com.github.daanbouwman.flightplanner.ui.chrome.MaxContentWidth
 import com.github.daanbouwman.flightplanner.ui.chrome.WideMaxContentWidth
 import com.github.daanbouwman.flightplanner.ui.chrome.isCompactHeight
@@ -68,6 +70,7 @@ fun AirportDetailContent(
                 airport = state.airport,
                 runways = state.runways,
                 metar = state.metar,
+                visitCount = state.visitCount,
                 onFlyFromHere = { onFlyFromHere(state.airport) },
                 snackbarHostState = snackbarHostState,
             )
@@ -80,6 +83,7 @@ private fun AirportDetailBody(
     airport: Airport,
     runways: List<Runway>,
     metar: Metar?,
+    visitCount: Int,
     onFlyFromHere: () -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
@@ -90,11 +94,19 @@ private fun AirportDetailBody(
             listOfNotNull(airport.municipality, airport.country).joinToString(", ").ifBlank { null },
             stringResource(R.string.route_detail_elevation, lengthText(airport.elevationFt))
                 .takeIf { airport.elevationFt != 0 },
+            TransitionAltitudes.forCountry(airport.country)?.let {
+                stringResource(R.string.airport_detail_transition_altitude, it.asFigure())
+            },
+            if (visitCount > 0) {
+                pluralStringResource(R.plurals.airport_visited_count, visitCount, visitCount.asFigure())
+            } else {
+                null
+            },
         )
         if (facts.isNotEmpty()) {
             Text(
                 text = facts.joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.asChartFigure(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

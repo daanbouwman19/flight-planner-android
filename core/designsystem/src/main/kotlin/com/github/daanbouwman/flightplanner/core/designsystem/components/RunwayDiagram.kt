@@ -167,6 +167,7 @@ fun RunwayDiagram(
     // being held out by something. A sock that waves in a calm is a decoration, and
     // the period shortens with speed because a real one snaps rather than swings.
     val flutterEnabled = !reduceMotion && wind != null && wind.speedKt > SurfaceWind.SockLimpKt
+    val gustEnabled = wind != null && isGustAnimationEnabled(wind.speedKt, wind.gustKt, reduceMotion)
     val flutter: State<Float> = if (!flutterEnabled) {
         remember { mutableFloatStateOf(0f) }
     } else {
@@ -180,6 +181,19 @@ fun RunwayDiagram(
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "windsockSway",
+        )
+    }
+    val gustPulse: State<Float> = if (!gustEnabled) {
+        remember { mutableFloatStateOf(0f) }
+    } else {
+        rememberInfiniteTransition(label = "windsockGust").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = GustPulseMillis),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "windsockGustPulse",
         )
     }
 
@@ -389,7 +403,12 @@ fun RunwayDiagram(
                                 radius = mastRadius,
                                 center = mast,
                             )
-                            val lift = SurfaceWind.sockLift(wind.speedKt)
+                            val lift = gustSockLift(wind.speedKt, wind.gustKt, gustPulse.value)
+                            val swayAmplitude = gustFlutterAmplitudeDeg(
+                                speedKt = wind.speedKt,
+                                gustKt = wind.gustKt,
+                                variable = !wind.hasDirection,
+                            )
                             // A variable wind gets a lifted sock with no bearing to
                             // point along, so it is drawn across the mast — a sock
                             // being pushed around, which is what VRB means. Never
@@ -402,9 +421,9 @@ fun RunwayDiagram(
                             // moves the sock and cannot move the recommendation.
                             val bearing = if (wind.hasDirection) {
                                 requireNotNull(wind.directionFromDeg) + 180f +
-                                    flutter.value * FlutterDeg + dragged.value
+                                    flutter.value * swayAmplitude + dragged.value
                             } else {
-                                VariableBearingDeg + flutter.value * VariableFlutterDeg + dragged.value
+                                VariableBearingDeg + flutter.value * swayAmplitude + dragged.value
                             }
                             drawPath(
                                 path = windsockPath(mast, sockLength, sockThroat, bearing, lift),
@@ -896,12 +915,8 @@ private const val LabelPushDp = 11f
 private const val FavouredStrokeDp = 7f
 private const val FavouredAlpha = 0.30f
 
-/** How many degrees the sock sways either side of the reported direction. */
-private const val FlutterDeg = 4.5f
-
-/** Where a sock with no reported direction points, and how far it wanders. */
+/** Where a sock with no reported direction points. */
 private const val VariableBearingDeg = 90f
-private const val VariableFlutterDeg = 55f
 
 private const val FlutterReferenceMillis = 1_500
 private const val FlutterMinMillis = 420

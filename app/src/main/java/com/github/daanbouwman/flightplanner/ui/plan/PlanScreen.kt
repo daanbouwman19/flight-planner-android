@@ -190,7 +190,7 @@ fun PlanScreen(
                         // indistinguishable from an undo that does not work.
                         duration = SnackbarDuration.Long,
                     )
-                    if (result == SnackbarResult.ActionPerformed) viewModel.undoMarkFlown()
+                    if (result == SnackbarResult.ActionPerformed) viewModel.undoMarkFlown(event.recordId)
                 }
 
                 PlanEvent.FlightLogFailed -> {

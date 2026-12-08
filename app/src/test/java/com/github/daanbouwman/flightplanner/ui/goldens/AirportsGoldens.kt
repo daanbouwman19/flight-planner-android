@@ -15,6 +15,7 @@ class AirportsGoldens : GoldenSuite(subject = "airports", primaryState = "sugges
     override fun Primary() = Airports(
         AirportsUiState(
             airports = listOf(PlanPreviewData.schiphol, PlanPreviewData.kennedy, PlanPreviewData.haneda),
+            visitCounts = mapOf("EHAM" to 4, "KJFK" to 1),
         ),
     )
 

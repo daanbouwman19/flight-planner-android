@@ -1,5 +1,6 @@
 package com.github.daanbouwman.flightplanner.core.database.user
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
@@ -55,6 +56,12 @@ interface AircraftDao {
     suspend fun deleteAll()
 }
 
+/** Visit tally per airport across both departure and arrival roles in `flight_log`. */
+data class AirportVisitCount(
+    @ColumnInfo(name = "icao") val icao: String,
+    @ColumnInfo(name = "visits") val visits: Int,
+)
+
 @Dao
 interface FlightLogDao {
 
@@ -69,6 +76,25 @@ interface FlightLogDao {
 
     @Query("SELECT COUNT(*) FROM flight_log")
     fun observeCount(): Flow<Int>
+
+    /**
+     * Number of logged legs touching each airport, counting both departure and arrival ends
+     * so every screen agrees with `FlightStatisticsCalculator`'s visit tally.
+     */
+    @Query(
+        "SELECT icao, COUNT(*) AS visits FROM (" +
+            "SELECT departure_icao AS icao FROM flight_log " +
+            "UNION ALL " +
+            "SELECT arrival_icao AS icao FROM flight_log" +
+            ") GROUP BY icao",
+    )
+    fun observeVisitedAirportCounts(): Flow<List<AirportVisitCount>>
+
+    @Query(
+        "SELECT (SELECT COUNT(*) FROM flight_log WHERE departure_icao = :icao) + " +
+            "(SELECT COUNT(*) FROM flight_log WHERE arrival_icao = :icao)",
+    )
+    fun observeVisitCount(icao: String): Flow<Int>
 
     /**
      * Destinations already visited with a given airframe.

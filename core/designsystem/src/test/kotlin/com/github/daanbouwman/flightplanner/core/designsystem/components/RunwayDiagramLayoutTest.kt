@@ -473,4 +473,34 @@ class WindsockDragTest {
         sockDragOffsetDeg(dragPx = 40f, windSpeedKt = 10) shouldBe
             -sockDragOffsetDeg(dragPx = -40f, windSpeedKt = 10)
     }
+
+    @Test
+    fun `gust pulse blends windsock extension from steady wind to gust peak`() {
+        val atZero = gustSockLift(speedKt = 8, gustKt = 15, pulse01 = 0f)
+        val atPeak = gustSockLift(speedKt = 8, gustKt = 15, pulse01 = 1f)
+        val steady = gustSockLift(speedKt = 8, gustKt = null, pulse01 = 1f)
+
+        atZero shouldBe steady
+        atPeak shouldBeGreaterThan atZero
+        atPeak shouldBe 1f
+    }
+
+    @Test
+    fun `gusts widen windsock sway amplitude without breaking calm steady air`() {
+        val steadyAmp = gustFlutterAmplitudeDeg(speedKt = 10, gustKt = null, variable = false)
+        val gustyAmp = gustFlutterAmplitudeDeg(speedKt = 10, gustKt = 24, variable = false)
+        val variableGusty = gustFlutterAmplitudeDeg(speedKt = 10, gustKt = 24, variable = true)
+
+        gustyAmp shouldBeGreaterThan steadyAmp
+        variableGusty shouldBeGreaterThan gustFlutterAmplitudeDeg(speedKt = 10, gustKt = null, variable = true)
+    }
+
+    @Test
+    fun `gust animation activates independently of sustained flutter threshold when gusts exceed limp threshold`() {
+        isGustAnimationEnabled(speedKt = 3, gustKt = 15, reduceMotion = false) shouldBe true
+        isGustAnimationEnabled(speedKt = 8, gustKt = 15, reduceMotion = false) shouldBe true
+        isGustAnimationEnabled(speedKt = 2, gustKt = 3, reduceMotion = false) shouldBe false
+        isGustAnimationEnabled(speedKt = 10, gustKt = 10, reduceMotion = false) shouldBe false
+        isGustAnimationEnabled(speedKt = 3, gustKt = 15, reduceMotion = true) shouldBe false
+    }
 }

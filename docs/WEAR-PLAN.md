@@ -425,25 +425,20 @@ turn holds 60 fps, and each would change how the face looks or moves:
   still never been watched is the *theme* crossing — though the phone's light
   theme did reach the face during the session, which is the same channel, so
   this is now closer to unverified-in-detail than untested.
-- **A tile and a complication.** "Today's challenge" already exists as
-  `DailyChallenge` in `:core:routing` and feeds the phone's two widgets; a tile
-  is the single best-fit next feature and needs no new domain code.
-- **Screenshot goldens.** `:app` has 161 under Roborazzi; `:wear` has none.
-- **A `checkInvariants` rule for the watch's Material surface.** The existing
-  rules are written against `androidx.compose.material3` *Expressive* imports,
-  which is the right test for `:app` and the wrong one for a module that must
-  import none of that library at all. Adding the rule needs a planted violation
-  to verify it fires — the machine that ran this session can build, so the
-  blocker named here is gone and only the work is left.
-- **The five Wear versions in `gradle/libs.versions.toml` are unverified.** They
-  are the only entries in that file not resolved from live Maven metadata — the
-  session that added them had no route to Google Maven. CI resolved all five, so
-  they exist, and this session resolved `compose-foundation` and
-  `compose-material3` at 1.5.0 from the local Gradle cache while reading their
-  APIs — but *current* is still unchecked, and the blocker named here is gone.
-- **Flipping a theme on the phone has not been watched reaching the face.** The
-  watch did follow the phone into light, so the channel works; what has not been
-  observed is a *change* propagating, or how long it takes.
-- **The feed's behaviour at the end of a batch is unexamined.** The pager tops up
-  on `settledPage`, but nothing has driven it far enough to see a top-up happen,
-  and a rotary flick covers pages much faster than a swipe did.
+- **Today's challenge tile and settled METAR badges shipped (Phase I polish).**
+  `ChallengeTileService` serves "Today's challenge" from `:core:routing`'s
+  `RouteGenerator.dailyChallenge` via ProtoLayout Material 3 (`1.4.2`) and Tiles
+  (`1.6.2`), tapping directly into `MainActivity` focused on the challenge leg;
+  settled route cards fetch batched NOAA METAR flight rules after a 400 ms settle
+  and display semantic VFR/MVFR/IFR/LIFR badges under each ICAO code (with a 15-minute
+  in-memory cache and silent offline fallback). Complication providers remain deferred.
+- **Screenshot goldens shipped.** `WatchGoldens` covers 7 round-watch states
+  (`w226dp-h226dp-small-notlong-round-watch-340dpi-keyshidden-nonav`) under
+  `:wear:verifyRoborazziDebug`, wired into `:wear:check` and CI diff uploads.
+- **Module-scoped `checkInvariants` rules shipped.** `wear-no-phone-material` and
+  `mapscene-no-material` now enforce the watch Material and `:core:mapscene`
+  isolation rules automatically during `checkInvariants`.
+- **The Wear versions in `gradle/libs.versions.toml`.** Wear Tiles `1.6.2` and
+  ProtoLayout / ProtoLayout Material 3 `1.4.2` were verified against live Google
+  Maven metadata; live device testing on a paired watch remains recommended for the
+  theme-sync path, challenge tile launcher preview, and end-of-batch rotary top-up.

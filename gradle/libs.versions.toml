@@ -75,6 +75,8 @@ glance = "1.2.0"
 # `:wear`.
 wearComposeMaterial3 = "1.7.2"
 wearCompose = "1.7.2"
+wearTiles = "1.6.2"
+wearProtolayout = "1.4.2"
 wearToolingPreview = "1.0.0"
 # `RemoteActivityHelper`, which is how a watch asks the phone to open a link.
 wearRemoteInteractions = "1.2.0"
@@ -175,6 +177,9 @@ androidx-glance-appwidget-testing = { group = "androidx.glance", name = "glance-
 # material3 to whatever module applies it).
 wear-compose-material3 = { group = "androidx.wear.compose", name = "compose-material3", version.ref = "wearComposeMaterial3" }
 wear-compose-foundation = { group = "androidx.wear.compose", name = "compose-foundation", version.ref = "wearCompose" }
+wear-tiles = { group = "androidx.wear.tiles", name = "tiles", version.ref = "wearTiles" }
+wear-protolayout = { group = "androidx.wear.protolayout", name = "protolayout", version.ref = "wearProtolayout" }
+wear-protolayout-material3 = { group = "androidx.wear.protolayout", name = "protolayout-material3", version.ref = "wearProtolayout" }
 wear-tooling-preview = { group = "androidx.wear", name = "wear-tooling-preview", version.ref = "wearToolingPreview" }
 wear-remote-interactions = { group = "androidx.wear", name = "wear-remote-interactions", version.ref = "wearRemoteInteractions" }
 # Used by BOTH apps: the phone writes the theme `DataItem`, the watch reads it.

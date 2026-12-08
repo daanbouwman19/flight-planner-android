@@ -14,12 +14,14 @@ import com.github.daanbouwman.flightplanner.core.database.user.toSpec
 import com.github.daanbouwman.flightplanner.di.DefaultDispatcher
 import com.github.daanbouwman.flightplanner.feature.globe.FilamentProbe
 import com.github.daanbouwman.flightplanner.feature.globe.FilamentReport
+import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
 import com.github.daanbouwman.flightplanner.feature.globe.GlobeStatus
 import com.github.daanbouwman.flightplanner.model.DatasetMetaKeys
 import com.github.daanbouwman.flightplanner.routing.AirportIndex
 import com.github.daanbouwman.flightplanner.routing.RouteGenerator
 import com.github.daanbouwman.flightplanner.routing.RouteMode
 import com.github.daanbouwman.flightplanner.routing.RouteRequest
+import com.github.daanbouwman.flightplanner.settings.SettingsRepository
 import com.github.daanbouwman.flightplanner.startup.CheckResult.Status
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -93,6 +95,7 @@ class StartupCheckViewModel internal constructor(
         aircraftDao: AircraftDao,
         fleetSeeder: FleetSeeder,
         indexLoader: AirportIndexLoader,
+        settingsRepository: SettingsRepository,
         @DefaultDispatcher defaultDispatcher: CoroutineDispatcher,
     ) : this(
         airportDao = airportDao::get,
@@ -101,7 +104,12 @@ class StartupCheckViewModel internal constructor(
         aircraftDao = aircraftDao,
         seedFleet = fleetSeeder::seedIfEmpty,
         loadIndex = indexLoader::load,
-        probeFilament = { FilamentProbe.run(context) },
+        probeFilament = {
+            FilamentProbe.run(
+                context = context,
+                preferred = settingsRepository.settings.value?.globeBackend ?: GlobeBackend.AUTO,
+            )
+        },
         ioDispatcher = Dispatchers.IO,
         defaultDispatcher = defaultDispatcher,
     )
@@ -161,14 +169,14 @@ class StartupCheckViewModel internal constructor(
                     .format(airports, withIcao, runways, millis, tier, modified),
             )
 
-            buildIndex(airports)
+            buildIndex()
         } catch (t: Throwable) {
             report("Airport database", Status.FAIL, t.message ?: t::class.java.simpleName)
             null
         }
     }
 
-    private suspend fun buildIndex(expected: Int): AirportIndex? = try {
+    private suspend fun buildIndex(): AirportIndex? = try {
         val loaded = loadIndex()
         val timing = loaded.timing
         report(
@@ -260,7 +268,7 @@ class StartupCheckViewModel internal constructor(
         val status = when {
             probe.support != GlobeStatus.Available -> Status.FAIL
             probe.error != null -> Status.FAIL
-            probe.vulkanActive -> Status.PASS
+            probe.vulkanActive || probe.activeBackend == probe.requestedBackend -> Status.PASS
             else -> Status.WARN
         }
         report("Filament (3D globe)", status, probe.summary())

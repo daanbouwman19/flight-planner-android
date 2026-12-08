@@ -59,6 +59,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.components.EmptySt
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.FlightMotion
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.LocalReduceMotion
 import com.github.daanbouwman.flightplanner.feature.globe.GlobeStatus
+import com.github.daanbouwman.flightplanner.feature.globe.LocalGlobeBackendReady
 import com.github.daanbouwman.flightplanner.feature.globe.R
 import com.github.daanbouwman.flightplanner.feature.globe.math.GlobeBandFit
 import com.github.daanbouwman.flightplanner.feature.globe.math.GlobeCamera
@@ -142,7 +143,8 @@ fun rememberGlobeAvailable(): Boolean = rememberGlobeStatus() == GlobeStatus.Ava
 @Composable
 fun rememberGlobeStatus(): GlobeStatus {
     val context = LocalContext.current
-    return remember(context) { GlobeSession.support(context) }
+    val backendVersion = GlobeSession.backendVersion
+    return remember(context, backendVersion) { GlobeSession.support(context) }
 }
 
 /**
@@ -465,8 +467,14 @@ private fun GlobeCanvas(
     //
     // The first frame therefore has no session and draws [content], which is the
     // still map that stays on top until the globe has something to show.
+    val backendReady = LocalGlobeBackendReady.current
+    val backendVersion = GlobeSession.backendVersion
     var held by remember(context) { mutableStateOf<GlobeSession?>(null) }
-    DisposableEffect(context) {
+    DisposableEffect(context, backendReady, backendVersion) {
+        if (!backendReady) {
+            held = null
+            return@DisposableEffect onDispose {}
+        }
         held = GlobeSession.acquire(context)
 
         // This composable does not go away when the app is backgrounded — only
@@ -966,7 +974,7 @@ class GlobeControlsHandle internal constructor(
     private val spatial: AnimationSpec<Float>,
     private val spatialFast: AnimationSpec<Float>,
 ) {
-    private var state: GlobeCameraState? = null
+    private var state: GlobeCameraState? by mutableStateOf(null)
     private var fitted: GlobeCamera? = null
 
     internal fun bind(state: GlobeCameraState, fitted: GlobeCamera) {
@@ -1134,6 +1142,26 @@ private fun LimbOverlay(
     modifier: Modifier = Modifier,
 ) {
     val points = remember { FloatArray(Limb.SAMPLES * 2) }
+    val path = remember { Path() }
+    val density = LocalDensity.current
+    val atmosphereStroke = remember(density) {
+        with(density) {
+            Stroke(
+                width = AtmosphereWidth.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
+        }
+    }
+    val rimStroke = remember(density) {
+        with(density) {
+            Stroke(
+                width = RimWidth.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
+        }
+    }
     Box(
         modifier = modifier.drawWithContent {
             drawContent()
@@ -1144,31 +1172,23 @@ private fun LimbOverlay(
             val camera = cameraState.camera
             val valid = Limb.projectInto(camera, camera.computeBasis(), viewport, points)
             if (valid < 3) return@drawWithContent
-            val path = limbPath(points, valid)
+            fillLimbPath(path, points, valid)
             drawPath(
                 path = path,
                 color = ink.atmosphere.copy(alpha = AtmosphereAlpha),
-                style = Stroke(
-                    width = AtmosphereWidth.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
+                style = atmosphereStroke,
             )
             drawPath(
                 path = path,
                 color = ink.limb,
-                style = Stroke(
-                    width = RimWidth.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
+                style = rimStroke,
             )
         },
     )
 }
 
 /**
- * The projected limb as a [Path], from the `x, y` pairs [Limb.projectInto] wrote.
+ * Populates [path] in place from the `x, y` pairs [Limb.projectInto] wrote.
  *
  * NaN pairs are gaps — the arc of the ring that is behind the camera — and the
  * pen lifts across them. The walk starts just after a gap so a visible arc that
@@ -1176,7 +1196,7 @@ private fun LimbOverlay(
  * between the last sample and the first; when nothing was culled ([valid] ==
  * [Limb.SAMPLES]) the ring is whole and the path is closed.
  */
-private fun limbPath(points: FloatArray, valid: Int): Path {
+private fun fillLimbPath(path: Path, points: FloatArray, valid: Int) {
     val closed = valid == Limb.SAMPLES
     var start = 0
     if (!closed) {
@@ -1188,20 +1208,19 @@ private fun limbPath(points: FloatArray, valid: Int): Path {
             }
         }
     }
-    return Path().apply {
-        var penDown = false
-        for (k in 0 until Limb.SAMPLES) {
-            val i = (start + k) % Limb.SAMPLES
-            val x = points[i * 2]
-            val y = points[i * 2 + 1]
-            if (x.isNaN()) {
-                penDown = false
-                continue
-            }
-            if (penDown) lineTo(x, y) else { moveTo(x, y); penDown = true }
+    path.rewind()
+    var penDown = false
+    for (k in 0 until Limb.SAMPLES) {
+        val i = (start + k) % Limb.SAMPLES
+        val x = points[i * 2]
+        val y = points[i * 2 + 1]
+        if (x.isNaN()) {
+            penDown = false
+            continue
         }
-        if (closed) close()
+        if (penDown) path.lineTo(x, y) else { path.moveTo(x, y); penDown = true }
     }
+    if (closed) path.close()
 }
 
 /**

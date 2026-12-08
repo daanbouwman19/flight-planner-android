@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
@@ -69,6 +70,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.motion.FlightMotio
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.LocalReduceMotion
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.withTabularFigures
+import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.Ceiling
 import com.github.daanbouwman.flightplanner.model.CloudCover
@@ -83,8 +85,10 @@ import com.github.daanbouwman.flightplanner.model.SurfaceKind
 import com.github.daanbouwman.flightplanner.navigation.Destination
 import com.github.daanbouwman.flightplanner.routing.Celestial
 import com.github.daanbouwman.flightplanner.routing.CelestialState
+import com.github.daanbouwman.flightplanner.ui.LocalUnitSystem
 import com.github.daanbouwman.flightplanner.ui.altimeterText
 import com.github.daanbouwman.flightplanner.ui.asBearing
+import com.github.daanbouwman.flightplanner.ui.asFigure
 import com.github.daanbouwman.flightplanner.ui.chrome.MaxContentWidth
 import com.github.daanbouwman.flightplanner.ui.chrome.WideMaxContentWidth
 import com.github.daanbouwman.flightplanner.ui.chrome.SharedRouteKeys
@@ -93,13 +97,16 @@ import com.github.daanbouwman.flightplanner.ui.chrome.sharedRouteElement
 import com.github.daanbouwman.flightplanner.ui.coordinates
 import com.github.daanbouwman.flightplanner.ui.distanceText
 import com.github.daanbouwman.flightplanner.ui.lengthText
+import com.github.daanbouwman.flightplanner.ui.runCatchingCancellable
 import com.github.daanbouwman.flightplanner.ui.runwayDimensionsText
 import com.github.daanbouwman.flightplanner.ui.speedText
 import com.github.daanbouwman.flightplanner.ui.temperatureText
 import com.github.daanbouwman.flightplanner.ui.visibilityText
 import com.github.daanbouwman.flightplanner.ui.windText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Everything a route detail says, with no opinion about where it is being said.
@@ -120,7 +127,7 @@ import kotlinx.coroutines.launch
 fun RouteDetailContent(
     route: Destination.RouteDetail,
     state: RouteDetailUiState,
-    onMarkFlown: () -> Boolean,
+    onMarkFlown: suspend () -> Boolean,
     onFlownConfirmed: () -> Unit,
     snackbarHostState: SnackbarHostState,
     onOpenAirport: (Airport) -> Unit,
@@ -142,6 +149,8 @@ fun RouteDetailContent(
      * start and cannot be tapped.
      */
     alreadyFlown: Boolean = false,
+    onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
+    onFlyReturnLeg: (() -> Unit)? = null,
     /**
      * What sits at the top of the page.
      *
@@ -228,6 +237,7 @@ fun RouteDetailContent(
                 airport = state.departure,
                 runways = state.departureRunways,
                 requiredRunwayFt = state.requiredRunwayFt,
+                visitCount = state.departureVisits,
                 headingLabel = state.initialBearingDeg?.let {
                     stringResource(R.string.route_detail_heading_out, it.asBearing())
                 },
@@ -246,6 +256,7 @@ fun RouteDetailContent(
                 airport = state.destination,
                 runways = state.destinationRunways,
                 requiredRunwayFt = state.requiredRunwayFt,
+                visitCount = state.destinationVisits,
                 headingLabel = state.finalBearingDeg?.let {
                     stringResource(R.string.route_detail_heading_in, it.asBearing())
                 },
@@ -271,6 +282,8 @@ fun RouteDetailContent(
             snackbarHostState = snackbarHostState,
             modifier = Modifier.enterStaggered(4, animateEntrance),
             alreadyFlown = alreadyFlown,
+            onFlyNextLeg = onFlyNextLeg,
+            onFlyReturnLeg = onFlyReturnLeg,
         )
     }
 }
@@ -432,6 +445,7 @@ private fun AirportBlock(
     snackbarHostState: SnackbarHostState,
     onOpenAirport: (Airport) -> Unit,
     modifier: Modifier = Modifier,
+    visitCount: Int = 0,
 ) {
     SpineRow(marker = marker, rail = rail, modifier = modifier) {
         // The code, role label and name travel together as one tap target to
@@ -477,11 +491,16 @@ private fun AirportBlock(
                 it.municipality,
                 stringResource(R.string.route_detail_elevation, lengthText(it.elevationFt))
                     .takeIf { _ -> it.elevationFt != 0 },
+                if (visitCount > 0) {
+                    pluralStringResource(R.plurals.airport_visited_count, visitCount, visitCount.asFigure())
+                } else {
+                    null
+                },
             )
             if (facts.isNotEmpty()) {
                 Text(
                     text = facts.joinToString(FactSeparator),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.asChartFigure(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1164,13 +1183,18 @@ private fun MetarFlightRulesChip(rules: FlightRules?) {
 @Composable
 private fun ActionsBlock(
     state: RouteDetailUiState,
-    onMarkFlown: () -> Boolean,
+    onMarkFlown: suspend () -> Boolean,
     onFlownConfirmed: () -> Unit,
     snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
     alreadyFlown: Boolean = false,
+    onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
+    onFlyReturnLeg: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val unitSystem = LocalUnitSystem.current
     val scope = rememberCoroutineScope()
     val noHandler = stringResource(R.string.route_detail_no_app)
     val launcher = rememberRouteActionLauncher(scope) {
@@ -1203,7 +1227,8 @@ private fun ActionsBlock(
     var flownState by rememberSaveable(alreadyFlown) {
         mutableStateOf(if (alreadyFlown) FlownState.AlreadyFlown else FlownState.NotMarked)
     }
-    val unavailable = stringResource(R.string.route_detail_mark_flown_unavailable)
+    var markingFlown by remember { mutableStateOf(false) }
+    val markFlownFailed = stringResource(R.string.route_detail_mark_flown_failed)
     val needsIcao = stringResource(R.string.route_detail_simbrief_needs_icao)
     val copyLabel = stringResource(R.string.route_detail_action_copy)
     val shareTitle = stringResource(R.string.route_detail_action_share_title)
@@ -1234,19 +1259,41 @@ private fun ActionsBlock(
     ) {
         MarkFlownButton(
             marked = flownState != FlownState.NotMarked,
+            inFlight = markingFlown,
             onClick = {
-                if (onMarkFlown()) {
-                    // The one haptic on this screen. A commitment landed —
-                    // everything else here is browsing or handing the route to
-                    // another app, and a phone that buzzes at those is a phone
-                    // whose buzz stops meaning anything.
-                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                    flownState = FlownState.JustConfirmed
-                } else {
-                    scope.launch { snackbarHostState.showSnackbar(unavailable) }
+                if (markingFlown) return@MarkFlownButton
+                markingFlown = true
+                scope.launch {
+                    val logged = try {
+                        onMarkFlown()
+                    } finally {
+                        markingFlown = false
+                    }
+                    if (logged) {
+                        // The one haptic on this screen. A commitment landed —
+                        // everything else here is browsing or handing the route to
+                        // another app, and a phone that buzzes at those is a phone
+                        // whose buzz stops meaning anything.
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        flownState = FlownState.JustConfirmed
+                    } else {
+                        snackbarHostState.showSnackbar(markFlownFailed)
+                    }
                 }
             },
         )
+
+        if (onFlyNextLeg != null && destination != null) {
+            OutlinedButton(onClick = { onFlyNextLeg(destination, aircraft) }) {
+                Text(stringResource(R.string.route_detail_action_next_leg))
+            }
+        }
+
+        if (onFlyReturnLeg != null && departure != null && destination != null) {
+            OutlinedButton(onClick = onFlyReturnLeg) {
+                Text(stringResource(R.string.route_detail_action_return_leg))
+            }
+        }
 
         summary?.let { text ->
             OutlinedButton(onClick = { launcher.copy(copyLabel, text) }) {
@@ -1281,7 +1328,50 @@ private fun ActionsBlock(
         }
 
         summary?.let { text ->
-            OutlinedButton(onClick = { launcher.share(text, shareTitle) }) {
+            OutlinedButton(
+                onClick = {
+                    val arc = state.arc
+                    if (departure != null && destination != null && arc != null) {
+                        val palette = RouteCardPalette.fromColorScheme(colorScheme)
+                        val spec = RouteCardImageSpec.fromRoute(
+                            departure = departure,
+                            destination = destination,
+                            aircraft = aircraft,
+                            distanceNm = state.distanceNm,
+                            flightTime = state.flightTime,
+                            initialBearingDeg = state.initialBearingDeg,
+                            finalBearingDeg = state.finalBearingDeg,
+                            arc = arc,
+                            outline = state.outline,
+                            unitSystem = unitSystem,
+                        )
+                        scope.launch {
+                            val uri = runCatchingCancellable {
+                                withContext(Dispatchers.IO) {
+                                    val bitmap = RouteCardImageRenderer.renderBitmap(spec, palette)
+                                    try {
+                                        RouteCardImageRenderer.writeSharedPng(
+                                            context = context,
+                                            bitmap = bitmap,
+                                            departureIcao = departure.icao,
+                                            destinationIcao = destination.icao,
+                                        )
+                                    } finally {
+                                        bitmap.recycle()
+                                    }
+                                }
+                            }.getOrNull()
+                            if (uri != null) {
+                                launcher.shareImage(uri, text, shareTitle)
+                            } else {
+                                launcher.share(text, shareTitle)
+                            }
+                        }
+                    } else {
+                        launcher.share(text, shareTitle)
+                    }
+                },
+            ) {
                 Text(stringResource(R.string.route_detail_action_share))
             }
         }
@@ -1302,17 +1392,19 @@ private enum class FlownState { NotMarked, AlreadyFlown, JustConfirmed }
 /**
  * Mark as flown, and the state after it.
  *
- * It stays tappable when the route has left the list, so that tapping can say
- * *why* — a button that is merely grey answers nothing, and "generate this route
- * again" is something the user can act on. Once marked it is disabled, which is
- * the desktop popup's behaviour and is true for the half-second before the screen
- * hands back to the list.
+ * It stays tappable if a write fails so the user can retry. While a write is
+ * in flight it is disabled to prevent duplicate submissions, and once marked
+ * it stays disabled for the half-second before the screen hands back.
  */
 @Composable
-private fun MarkFlownButton(marked: Boolean, onClick: () -> Unit) {
+private fun MarkFlownButton(
+    marked: Boolean,
+    inFlight: Boolean,
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick,
-        enabled = !marked,
+        enabled = !marked && !inFlight,
     ) {
         Text(
             stringResource(

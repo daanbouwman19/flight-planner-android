@@ -12,6 +12,7 @@ data class TestAirport(
     val longestRunwayFt: Int,
     val hasIcao: Boolean = true,
     val hardSurface: Boolean = true,
+    val scheduledService: Boolean = false,
     val name: String = "$icao Airport",
 )
 
@@ -29,6 +30,7 @@ fun buildIndex(airports: List<TestAirport>): AirportIndex {
                 hardSurface = a.hardSurface,
                 lighting = true,
                 sizeClass = AirportSizeClass.MEDIUM,
+                scheduledService = a.scheduledService,
             ),
         )
     }
@@ -54,6 +56,7 @@ fun randomWorld(count: Int, seed: Int = 1): AirportIndex {
             longestRunwayFt = random.nextInt(1_000, 15_000),
             hasIcao = i % 3 != 0,
             hardSurface = i % 4 != 0,
+            scheduledService = i % 5 == 0,
         )
     }
     return buildIndex(airports)

@@ -23,7 +23,7 @@ fun loadIndexFrom(conn: Connection): AirportIndex {
         st.executeQuery(
             """
             SELECT id, code_packed, lat, lon, longest_runway_ft, has_icao, has_hard_surface,
-                   has_lighting, size_class
+                   has_lighting, size_class, scheduled_service
             FROM airports
             """.trimIndent(),
         ).use { rs ->
@@ -39,6 +39,7 @@ fun loadIndexFrom(conn: Connection): AirportIndex {
                         hardSurface = rs.getInt(7) == 1,
                         lighting = rs.getInt(8) == 1,
                         sizeClass = sizeClasses[rs.getInt(9).coerceIn(0, sizeClasses.lastIndex)],
+                        scheduledService = rs.getInt(10) == 1,
                     ),
                 )
             }

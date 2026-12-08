@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.FleetRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
+import com.github.daanbouwman.flightplanner.core.database.user.UserTransactionRunner
 import com.github.daanbouwman.flightplanner.di.DefaultDispatcher
 import com.github.daanbouwman.flightplanner.index.AirportIndexProvider
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
@@ -52,8 +53,11 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicLong
@@ -100,6 +104,7 @@ class PlanViewModel @Inject constructor(
     private val worldOutlineLoader: WorldOutlineLoader,
     private val settingsRepository: SettingsRepository,
     private val weatherRepository: WeatherRepository,
+    private val userTransactionRunner: UserTransactionRunner,
     @param:DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
@@ -127,7 +132,11 @@ class PlanViewModel @Inject constructor(
 
     /** What an undo has to put back. */
     private class UndoLog(
-        val row: RouteRow,
+        val row: RouteRow?,
+        val departureIcao: String,
+        val arrivalIcao: String,
+        val aircraftId: Int,
+        val distanceNm: Int,
         val position: Int,
         val recordId: Long,
         val aircraftWasFlown: Boolean,
@@ -141,6 +150,13 @@ class PlanViewModel @Inject constructor(
          * putting the row back is only right if it is still the same list.
          */
         val generation: Long,
+    )
+
+    private data class RouteFilters(
+        val icaoOnly: Boolean = false,
+        val requireHardSurface: Boolean = false,
+        val scheduledServiceOnly: Boolean = false,
+        val minDistanceNm: Int = 0,
     )
 
     private val selection = MutableStateFlow(Selection())
@@ -273,6 +289,8 @@ class PlanViewModel @Inject constructor(
 
     @Volatile
     private var undoLog: UndoLog? = null
+    private var undoInFlight: Boolean = false
+    private val flightLogMutex = Mutex()
 
     /**
      * The fleet, observed rather than fetched, so that marking an airframe flown
@@ -325,22 +343,32 @@ class PlanViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             // Combined with the selection, rather than read at the point of
-            // generation, so toggling ICAO-only while Plan is open regenerates
-            // the list immediately — the same reactivity a mode change already
-            // gets from being folded into `selection` itself.
+            // generation, so toggling any routing filter while Plan is open
+            // regenerates the list immediately — the same reactivity a mode
+            // change already gets from being folded into `selection` itself.
             //
             // `filterNotNull` rather than defaulting the unloaded state to
-            // `false`: the repository's `settings` is `null` until the first
+            // defaults: the repository's `settings` is `null` until the first
             // DataStore read completes, and the Plan screen can compose before
-            // that read finishes. Defaulting through `?: false` would let
-            // `combine` fire once with the wrong value and then immediately
-            // again with the real one — a visible run-then-restart on cold
-            // start whenever the persisted value is `true`. Waiting for the
-            // real value costs nothing perceptible: it loads in parallel with
-            // the airport index, both well inside the splash's hold window.
-            val icaoOnly = settingsRepository.settings.filterNotNull().map { it.icaoOnly }.distinctUntilChanged()
-            combine(selection, icaoOnly) { sel, only -> sel to only }
-                .collectLatest { (sel, only) -> runSelection(sel, only) }
+            // that read finishes. Defaulting through defaults would let `combine`
+            // fire once with the wrong values and then immediately again with the
+            // real ones — a visible run-then-restart on cold start whenever a
+            // persisted filter is enabled. Waiting for the real value costs
+            // nothing perceptible: it loads in parallel with the airport index,
+            // both well inside the splash's hold window.
+            val routeFilters = settingsRepository.settings
+                .filterNotNull()
+                .map {
+                    RouteFilters(
+                        icaoOnly = it.icaoOnly,
+                        requireHardSurface = it.requireHardSurface,
+                        scheduledServiceOnly = it.scheduledServiceOnly,
+                        minDistanceNm = it.minDistanceNm,
+                    )
+                }
+                .distinctUntilChanged()
+            combine(selection, routeFilters) { sel, filters -> sel to filters }
+                .collectLatest { (sel, filters) -> runSelection(sel, filters) }
         }
         viewModelScope.launch {
             // Ranked search needs the name index, and building it is a full-table
@@ -448,6 +476,24 @@ class PlanViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Atomically locks [departure] and, if non-null, selects [aircraft] in [PlanMode.SelectedAircraft]
+     * for continuing onto a follow-on leg without triggering two separate batch generations.
+     */
+    fun planNextLeg(departure: Airport, aircraft: AircraftSpec?) {
+        selection.update { current ->
+            if (aircraft != null) {
+                current.copy(
+                    lockedDeparture = departure,
+                    selectedAircraft = aircraft,
+                    mode = PlanMode.SelectedAircraft,
+                )
+            } else {
+                current.copy(lockedDeparture = departure)
+            }
+        }
+    }
+
     /** The ICAOs currently visible in the list, from [PlanScreen]'s `LazyListState`. */
     fun setVisibleIcaos(icaos: Set<String>) {
         visibleIcaos.value = icaos
@@ -538,90 +584,174 @@ class PlanViewModel @Inject constructor(
      * that disagrees with its own history.
      */
     fun markFlown(row: RouteRow) {
-        viewModelScope.launch {
-            val position = routes.value.indexOf(row)
-            if (position < 0) return@launch
-            val generation = selection.value.generation
+        viewModelScope.launch { markFlownRow(row) }
+    }
 
-            // Removed first, so the card leaves under the finger rather than after
-            // a database round trip.
-            routes.update { it - row }
+    private suspend fun markFlownRow(row: RouteRow): Boolean {
+        val position = routes.value.indexOf(row)
+        if (position < 0) return false
+        val generation = listGeneration.value
 
-            // Both writes in one guarded block. Unguarded they would escape into
-            // `viewModelScope` and crash the process, and a failure between them
-            // would leave the logbook and the airframe's flag disagreeing — the
-            // exact state this method exists to keep in step.
-            val logged = runCatchingCancellable {
-                val previous = fleetRepository.byId(row.aircraft.id)
-                val recordId = logbookRepository.add(
-                    FlightRecord(
-                        id = 0,
-                        departureIcao = row.departure.icao,
-                        arrivalIcao = row.destination.icao,
-                        aircraftId = row.aircraft.id,
-                        date = LocalDate.now().toString(),
-                        distanceNm = row.distanceNm,
-                    ),
-                )
-                fleetRepository.setFlown(row.aircraft.id, flown = true)
-                UndoLog(
-                    row = row,
-                    position = position,
-                    recordId = recordId,
-                    aircraftWasFlown = previous?.flown ?: false,
-                    aircraftDateFlown = previous?.dateFlown,
-                    generation = generation,
-                )
-            }.getOrElse { failure ->
-                // Nothing was logged, so the row must come back: a card that
-                // vanished without being recorded anywhere is the one outcome the
-                // user cannot detect or correct.
-                Log.e(TAG, "Marking ${row.departure.icao} to ${row.destination.icao} flown failed", failure)
-                restore(row, position, generation)
-                _events.trySend(PlanEvent.FlightLogFailed)
-                return@launch
-            }
+        // Removed first, so the card leaves under the finger rather than after
+        // a database round trip.
+        routes.update { it - row }
 
-            undoLog = logged
-            _events.trySend(PlanEvent.FlightLogged(row.departure.icao, row.destination.icao))
-        }
+        return persistFlown(
+            row = row,
+            departureIcao = row.departure.icao,
+            destinationIcao = row.destination.icao,
+            aircraftId = row.aircraft.id,
+            distanceNm = row.distanceNm,
+            position = position,
+            generation = generation,
+        )
     }
 
     /**
      * Marks the route with these codes flown, for a caller holding the codes but
-     * not the row.
-     *
-     * The route detail screen is that caller: it is entered with navigation
-     * arguments, because a generated route has no identity to look up. Routing it
-     * back through here rather than letting it write for itself is what keeps one
-     * mark-flown path and one undo — the row leaves the list, the logbook and the
-     * airframe are written together, and the snackbar the Plan screen already
-     * shows is the only place the reversal lives.
+     * not the row, and returns whether the paired database write succeeded.
      *
      * Returns false when no such row is in the current batch, which is what
      * "after process death" and "after the list was regenerated" both look like
-     * from here. There is then nothing to remove and nothing to offer an undo on,
-     * so the caller is told rather than the flight being logged irreversibly.
+     * from here.
      */
-    fun markFlown(departureIcao: String, destinationIcao: String, aircraftId: Int): Boolean {
-        val row = routes.value.firstOrNull {
+    suspend fun markFlown(departureIcao: String, destinationIcao: String, aircraftId: Int): Boolean =
+        viewModelScope.async {
+            val row = routes.value.firstOrNull {
+                it.departure.icao == departureIcao &&
+                    it.destination.icao == destinationIcao &&
+                    it.aircraft.id == aircraftId
+            } ?: return@async false
+            markFlownRow(row)
+        }.await()
+
+    /**
+     * Logs a leg even if it is not present in the current Plan batch (e.g. a chained
+     * return leg, a Logbook entry, or a watch/deep-link handoff), validating both
+     * airports and the aircraft from trusted app data and recomputing distance at
+     * the write boundary.
+     *
+     * Runs inside [viewModelScope] so cancelling the caller's UI coroutine (e.g.
+     * pane disposal or back navigation while the write is in flight) never aborts
+     * an accepted write or skips its failure-recovery path.
+     */
+    suspend fun markFlownRoute(
+        departureIcao: String,
+        destinationIcao: String,
+        aircraftId: Int,
+    ): Boolean = viewModelScope.async {
+        val matchingRow = routes.value.firstOrNull {
             it.departure.icao == departureIcao &&
                 it.destination.icao == destinationIcao &&
                 it.aircraft.id == aircraftId
-        } ?: return false
-        markFlown(row)
-        return true
+        }
+        if (matchingRow != null) {
+            return@async markFlownRow(matchingRow)
+        }
+
+        val departure = runCatchingCancellable { airportRepository.findByIcao(departureIcao) }.getOrNull()
+        val destination = runCatchingCancellable { airportRepository.findByIcao(destinationIcao) }.getOrNull()
+        val aircraft = runCatchingCancellable { fleetRepository.byId(aircraftId) }.getOrNull()
+        if (departure == null || destination == null || aircraft == null || departure.icao == destination.icao) {
+            Log.w(
+                TAG,
+                "Refusing to log invalid route $departureIcao -> $destinationIcao with aircraft $aircraftId",
+            )
+            _events.trySend(PlanEvent.FlightLogFailed)
+            return@async false
+        }
+
+        val trustedDistanceNm = GreatCircle.distanceNm(
+            departure.latitude,
+            departure.longitude,
+            destination.latitude,
+            destination.longitude,
+        )
+
+        persistFlown(
+            row = null,
+            departureIcao = departure.icao,
+            destinationIcao = destination.icao,
+            aircraftId = aircraft.id,
+            distanceNm = trustedDistanceNm,
+            position = -1,
+            generation = listGeneration.value,
+        )
+    }.await()
+
+    /**
+     * Writes both halves of "flown" (logbook row + aircraft flown flag) inside one
+     * database transaction serialized by [flightLogMutex] so a failure after the
+     * logbook insert cannot leave a stray record and a concurrent undo cannot
+     * reverse an earlier entry while this write is committing.
+     */
+    private suspend fun persistFlown(
+        row: RouteRow?,
+        departureIcao: String,
+        destinationIcao: String,
+        aircraftId: Int,
+        distanceNm: Int,
+        position: Int,
+        generation: Long,
+    ): Boolean = flightLogMutex.withLock {
+        val today = LocalDate.now().toString()
+        val logged = runCatchingCancellable {
+            userTransactionRunner.inTransaction {
+                val previous = fleetRepository.byId(aircraftId)
+                    ?: error("Aircraft $aircraftId not found")
+                val record = FlightRecord(
+                    id = 0,
+                    departureIcao = departureIcao,
+                    arrivalIcao = destinationIcao,
+                    aircraftId = aircraftId,
+                    date = today,
+                    distanceNm = distanceNm,
+                )
+                val recordId = logbookRepository.add(record)
+                try {
+                    fleetRepository.setFlown(aircraftId, flown = true)
+                } catch (failure: Throwable) {
+                    // Under Room this rolls back via the transaction; deleting here
+                    // also keeps non-transactional test fakes consistent.
+                    runCatchingCancellable {
+                        logbookRepository.delete(record.copy(id = recordId))
+                    }
+                    throw failure
+                }
+                UndoLog(
+                    row = row,
+                    departureIcao = departureIcao,
+                    arrivalIcao = destinationIcao,
+                    aircraftId = aircraftId,
+                    distanceNm = distanceNm,
+                    position = position,
+                    recordId = recordId,
+                    aircraftWasFlown = previous.flown,
+                    aircraftDateFlown = previous.dateFlown,
+                    generation = generation,
+                )
+            }
+        }.getOrElse { failure ->
+            Log.e(TAG, "Marking $departureIcao to $destinationIcao flown failed", failure)
+            row?.let { restore(it, position, generation) }
+            _events.trySend(PlanEvent.FlightLogFailed)
+            return@withLock false
+        }
+
+        undoLog = logged
+        _events.trySend(PlanEvent.FlightLogged(departureIcao, destinationIcao, logged.recordId))
+        true
     }
 
     /**
      * Puts a row back where it was, but only if it still belongs there.
      *
-     * A batch generated since the row left is a different list under different
-     * filters, and re-inserting into it would mix an airframe into a set that
-     * excludes it — the same leak `collectLatest` prevents for appends.
+     * Compares [listGeneration] rather than [Selection.generation] so replacing the
+     * batch via a routing filter (such as minimum distance) also invalidates old
+     * row ownership and never splices an ineligible route into the new list.
      */
     private fun restore(row: RouteRow, position: Int, generation: Long) {
-        if (selection.value.generation != generation) return
+        if (listGeneration.value != generation) return
         routes.update { current ->
             if (row in current) {
                 current
@@ -632,50 +762,59 @@ class PlanViewModel @Inject constructor(
     }
 
     /**
-     * Reverses the last [markFlown].
+     * Reverses the last [markFlown] or [markFlownRoute].
      *
-     * The airframe is restored to the exact state it was in, date included —
-     * an aircraft first flown in 2019 must not come back stamped with today.
+     * Serialized with [persistFlown] via [flightLogMutex] so an undo never reverses
+     * an earlier entry while a newer mark is still committing. When [recordId] is
+     * supplied (from [PlanEvent.FlightLogged]), the undo is skipped if a newer
+     * flight has already replaced [undoLog] while waiting for the lock. Both the
+     * undo slot clearing and the card restoration happen only after the paired
+     * database reversal commits, so a failed undo cannot re-expose the card for
+     * duplicate logging while keeping the undo retryable.
      */
-    fun undoMarkFlown() {
-        val log = undoLog ?: return
-        undoLog = null
-
-        // The list comes back first, before any of the database work.
-        //
-        // An undo has to feel instant — it is the user retracting something, and a
-        // retraction that waits on two writes reads as a second thing going wrong.
-        // [restore] declines if the batch has changed since; the database is
-        // reversed either way, because the flight was logged either way.
-        restore(log.row, log.position, log.generation)
+    fun undoMarkFlown(recordId: Long? = null) {
+        if (undoInFlight) return
+        undoInFlight = true
 
         viewModelScope.launch {
-            runCatchingCancellable {
-                logbookRepository.delete(
-                    FlightRecord(
-                        id = log.recordId,
-                        departureIcao = log.row.departure.icao,
-                        arrivalIcao = log.row.destination.icao,
-                        aircraftId = log.row.aircraft.id,
-                        date = LocalDate.now().toString(),
-                        distanceNm = log.row.distanceNm,
-                    ),
-                )
-                if (log.aircraftWasFlown) {
-                    val on = runCatching { LocalDate.parse(log.aircraftDateFlown) }.getOrNull()
-                    if (on != null) {
-                        fleetRepository.setFlown(log.row.aircraft.id, flown = true, on = on)
-                    } else {
-                        fleetRepository.setFlown(log.row.aircraft.id, flown = true)
+            try {
+                flightLogMutex.withLock {
+                    val log = undoLog ?: return@withLock
+                    if (recordId != null && log.recordId != recordId) return@withLock
+                    runCatchingCancellable {
+                        userTransactionRunner.inTransaction {
+                            logbookRepository.delete(
+                                FlightRecord(
+                                    id = log.recordId,
+                                    departureIcao = log.departureIcao,
+                                    arrivalIcao = log.arrivalIcao,
+                                    aircraftId = log.aircraftId,
+                                    date = LocalDate.now().toString(),
+                                    distanceNm = log.distanceNm,
+                                ),
+                            )
+                            if (log.aircraftWasFlown) {
+                                val on = runCatching { LocalDate.parse(log.aircraftDateFlown) }.getOrNull()
+                                if (on != null) {
+                                    fleetRepository.setFlown(log.aircraftId, flown = true, on = on)
+                                } else {
+                                    fleetRepository.setFlown(log.aircraftId, flown = true)
+                                }
+                            } else {
+                                fleetRepository.setFlown(log.aircraftId, flown = false)
+                            }
+                        }
+                    }.onSuccess {
+                        if (undoLog === log) {
+                            undoLog = null
+                        }
+                        log.row?.let { restore(it, log.position, log.generation) }
+                    }.onFailure {
+                        Log.e(TAG, "Undoing the log entry for ${log.departureIcao} failed", it)
                     }
-                } else {
-                    fleetRepository.setFlown(log.row.aircraft.id, flown = false)
                 }
-            }.onFailure {
-                // The row is already back on screen, so the user's intent has been
-                // honoured visually; what is left is a logbook row that should not
-                // be there, which the Logbook screen can delete.
-                Log.e(TAG, "Undoing the log entry for ${log.row.departure.icao} failed", it)
+            } finally {
+                undoInFlight = false
             }
         }
     }
@@ -757,7 +896,7 @@ class PlanViewModel @Inject constructor(
 
     // -------------------------------------------------------------- generation
 
-    private suspend fun runSelection(selected: Selection, icaoOnly: Boolean) {
+    private suspend fun runSelection(selected: Selection, filters: RouteFilters) {
         batch = null
         // Every path below empties the list, including the two early returns,
         // so the tick is unconditional: whatever the screen was scrolled to
@@ -779,7 +918,7 @@ class PlanViewModel @Inject constructor(
         routes.value = emptyList()
         status.value = PlanStatus.Generating
 
-        val prepared = prepare(selected, icaoOnly)
+        val prepared = prepare(selected, filters)
         if (prepared == null) return
         batch = prepared
 
@@ -792,7 +931,15 @@ class PlanViewModel @Inject constructor(
 
         appendRequests.collect {
             status.value = PlanStatus.Appending
-            val more = runCatchingCancellable { buildRows(prepared, prepared.request) }
+            val request = if (selected.mode == PlanMode.NotFlown) {
+                val freshFleet = runCatchingCancellable { fleetRepository.fleet() }
+                    .onFailure { Log.w(TAG, "Refreshing fleet for Not Flown append failed", it) }
+                    .getOrNull()
+                if (freshFleet != null) prepared.request.copy(fleet = freshFleet) else prepared.request
+            } else {
+                prepared.request
+            }
+            val more = runCatchingCancellable { buildRows(prepared, request) }
                 .onFailure { Log.w(TAG, "Appending a batch failed; keeping what is shown", it) }
                 .getOrNull()
                 .orEmpty()
@@ -803,7 +950,7 @@ class PlanViewModel @Inject constructor(
         }
     }
 
-    private suspend fun prepare(selected: Selection, icaoOnly: Boolean): Batch? {
+    private suspend fun prepare(selected: Selection, filters: RouteFilters): Batch? {
         val index = runCatchingCancellable { indexProvider.get() }
             .onFailure { fail(it, PlanFailure.IndexUnavailable) }
             .getOrNull() ?: return null
@@ -862,7 +1009,10 @@ class PlanViewModel @Inject constructor(
                 fleet = airframes,
                 amount = DEFAULT_ROUTE_BATCH,
                 lockedDepartureIcao = selected.lockedDeparture?.icao,
-                icaoOnly = icaoOnly,
+                minDistanceNm = filters.minDistanceNm.takeIf { it > 0 },
+                requireHardSurface = filters.requireHardSurface,
+                icaoOnly = filters.icaoOnly,
+                scheduledServiceOnly = filters.scheduledServiceOnly,
             ),
         )
     }

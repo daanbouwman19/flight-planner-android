@@ -65,18 +65,19 @@ fun main(args: Array<String>) {
     val index = java.sql.DriverManager.getConnection("jdbc:sqlite:${opts.output.path}").use { loadIndexFrom(it) }
     indexFile.writeBytes(AirportIndexCodec.encode(index))
 
-    // Version sidecar read by AirportAssetInstaller to decide whether the copy
-    // on the device is stale. The identity hash changes when the entities change
-    // and the file is rewritten whenever the data is regenerated, so it covers
-    // both kinds of drift with one value.
+    // Version sidecar (`<identityHash>:<sha256>`) read by AirportAssetInstaller
+    // to decide whether the copy on the device is stale. Including the content
+    // digest of airports.db ensures both Room schema changes and OurAirports
+    // data refreshes trigger an on-device reinstall even when schema stays v1.
     val versionFile = File(opts.output.parentFile, "${opts.output.name}.version")
-    versionFile.writeText(schema.identityHash)
+    val versionStamp = assetVersionStamp(schema.identityHash, opts.output)
+    versionFile.writeText(versionStamp)
 
     println()
     println(report.render())
     println("Wrote %s (%,.1f MiB)".format(opts.output, opts.output.length() / 1024.0 / 1024.0))
     println("Wrote %s (%,.1f MiB, %,d airports)".format(indexFile, indexFile.length() / 1024.0 / 1024.0, index.size))
-    println("Wrote %s (%s)".format(versionFile, schema.identityHash))
+    println("Wrote %s (%s)".format(versionFile, versionStamp))
 
     // A dataset that silently collapses is worse than a failed build.
     if (report.airportsWritten < opts.minAirports) {

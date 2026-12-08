@@ -44,6 +44,9 @@ val verifyAirportAsset = tasks.register<JavaExec>("verifyAirportAsset") {
     classpath = sourceSets.getByName("main").runtimeClasspath
 
     inputs.file(File(repoRoot, "app/src/main/assets/databases/airports.db"))
+    inputs.file(File(repoRoot, "app/src/main/assets/databases/airports.db.version"))
+    inputs.file(File(repoRoot, "app/src/main/assets/databases/airports.index"))
+    inputs.file(File(repoRoot, "app/src/main/assets/seed/aircrafts.csv"))
     inputs.dir(File(repoRoot, "core/database/schemas"))
 }
 

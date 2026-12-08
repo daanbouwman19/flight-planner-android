@@ -1,6 +1,8 @@
 package com.github.daanbouwman.flightplanner.wear.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -10,6 +12,8 @@ import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
 import com.github.daanbouwman.flightplanner.handoff.WatchThemeChoice
 import com.github.daanbouwman.flightplanner.handoff.WatchThemeState
+
+internal val LocalWatchFlightRulesColors = staticCompositionLocalOf { WatchDarkFlightRulesColors }
 
 /**
  * The watch app's colours, taken from the phone.
@@ -155,5 +159,9 @@ internal fun WearFlightPlannerTheme(
     state: WatchThemeState,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(colorScheme = schemeFor(state), content = content)
+    CompositionLocalProvider(
+        LocalWatchFlightRulesColors provides flightRulesColorsFor(state),
+    ) {
+        MaterialTheme(colorScheme = schemeFor(state), content = content)
+    }
 }

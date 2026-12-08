@@ -36,6 +36,7 @@ private class Invariant(
     /** True for rules `:core:designsystem` is exempt from. */
     val designSystemExempt: Boolean,
     val explanation: String,
+    val targetModules: Set<String>? = null,
 )
 
 /**
@@ -84,6 +85,26 @@ private val INVARIANTS = listOf(
         explanation = "minSdk is the floor, so a guard beneath it is a branch no supported " +
             "device can take: it cannot be tested and it rots silently. If an API genuinely " +
             "needs a newer platform, raise minSdk rather than branch below it.",
+    ),
+    Invariant(
+        id = "wear-no-phone-material",
+        pattern = Regex(
+            "^\\s*import\\s+(androidx\\.compose\\.material3\\.|" +
+                "com\\.github\\.daanbouwman\\.flightplanner\\.core\\.designsystem\\.)",
+        ),
+        designSystemExempt = false,
+        targetModules = setOf(":wear"),
+        explanation = ":wear renders through androidx.wear.compose:compose-material3 " +
+            "and must never import the phone Material 3 library or :core:designsystem.",
+    ),
+    Invariant(
+        id = "mapscene-no-material",
+        pattern = Regex(
+            "^\\s*import\\s+(androidx\\.compose\\.material3\\.|androidx\\.wear\\.compose\\.material3\\.)",
+        ),
+        designSystemExempt = false,
+        targetModules = setOf(":core:mapscene"),
+        explanation = ":core:mapscene stays free of Material so both :app and :wear can share it.",
     ),
 )
 
@@ -191,11 +212,10 @@ internal fun Project.configureInvariantChecks() {
     // `:core:designsystem` — which silently un-exempts the one module that has to
     // be exempt, and does it in the direction that fails a clean tree.
     val modulePath = path
-    val ruleExemptions = if (modulePath == DESIGN_SYSTEM_PATH) {
-        INVARIANTS.filter { it.designSystemExempt }.map { it.id }
-    } else {
-        emptyList()
-    }
+    val ruleExemptions = INVARIANTS.filter { invariant ->
+        (invariant.designSystemExempt && modulePath == DESIGN_SYSTEM_PATH) ||
+            (invariant.targetModules != null && modulePath !in invariant.targetModules)
+    }.map { it.id }
     val sourceTree = fileTree(projectDir) {
         include("src/**/*.kt")
         // Generated and committed. Hand-editing it is its own rule.

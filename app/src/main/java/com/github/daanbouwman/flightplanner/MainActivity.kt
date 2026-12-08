@@ -8,7 +8,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -17,6 +21,9 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.daanbouwman.flightplanner.core.database.airport.AirportAssetInstaller
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
+import com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend
+import com.github.daanbouwman.flightplanner.feature.globe.LocalGlobeBackendReady
+import com.github.daanbouwman.flightplanner.feature.globe.setPreferredGlobeBackend
 import com.github.daanbouwman.flightplanner.index.AirportIndexProvider
 import com.github.daanbouwman.flightplanner.launch.LaunchIntents
 import com.github.daanbouwman.flightplanner.launch.LaunchViewModel
@@ -91,7 +98,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by settingsRepository.settings.collectAsStateWithLifecycle()
             val resolved = settings ?: AppSettings()
-            CompositionLocalProvider(LocalUnitSystem provides resolved.unitSystem) {
+            var appliedGlobeBackend by remember { mutableStateOf<GlobeBackend?>(null) }
+            LaunchedEffect(settings?.globeBackend) {
+                val backend = settings?.globeBackend ?: return@LaunchedEffect
+                setPreferredGlobeBackend(backend)
+                appliedGlobeBackend = backend
+            }
+            val globeBackendReady = settings != null && appliedGlobeBackend == settings?.globeBackend
+            CompositionLocalProvider(
+                LocalUnitSystem provides resolved.unitSystem,
+                LocalGlobeBackendReady provides globeBackendReady,
+            ) {
                 FlightPlannerTheme(
                     themeChoice = resolved.themeChoice,
                     dynamicColor = resolved.dynamicColour,

@@ -23,6 +23,12 @@ dependencies {
     testImplementation(libs.kotest.assertions.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
+    // `FlightLogDaoTest` runs the real Room SQL against an in-memory database
+    // under Robolectric. `RobolectricTestRunner` is a JUnit 4 `Runner`, so the
+    // vintage engine is what lets this module's JUnit 5 platform discover it —
+    // the same pairing `:app` gets from its convention plugin.
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit5.vintage.engine)
 
     // `UserDatabaseMigrationTest` drives the generated auto-migrations against a
     // real version-1 file on a device: `MigrationTestHelper` reads the exported

@@ -24,8 +24,19 @@ import kotlin.coroutines.resume
  */
 interface NoaaMetarClient {
 
-    /** One request for all of [stationIcaos]. The caller has already chunked to ≤50. */
+    /**
+     * One request for all of [stationIcaos]. The caller has already chunked to ≤50.
+     * A failed request reads as an empty list; use [fetchMetarsOrNull] where a
+     * failure must not be mistaken for "no observations".
+     */
     suspend fun fetchMetars(stationIcaos: List<String>): List<Metar>
+
+    /**
+     * As [fetchMetars], but `null` when the request failed — a transport error,
+     * a non-2xx status, or a non-blank body that is not a JSON array — and an
+     * empty list only when NOAA answered successfully with no observations.
+     */
+    suspend fun fetchMetarsOrNull(stationIcaos: List<String>): List<Metar>? = fetchMetars(stationIcaos)
 }
 
 @Singleton
@@ -44,12 +55,21 @@ internal class DefaultNoaaMetarClient @Inject constructor(
      */
     internal var baseUrl: String = DEFAULT_BASE_URL
 
-    override suspend fun fetchMetars(stationIcaos: List<String>): List<Metar> {
+    override suspend fun fetchMetars(stationIcaos: List<String>): List<Metar> =
+        fetchMetarsOrNull(stationIcaos).orEmpty()
+
+    override suspend fun fetchMetarsOrNull(stationIcaos: List<String>): List<Metar>? {
         if (stationIcaos.isEmpty()) return emptyList()
         val ids = stationIcaos.joinToString(",")
         val request = Request.Builder().url("$baseUrl?ids=$ids&format=json").build()
-        val body = execute(request) ?: return emptyList()
-        val elements = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return emptyList()
+        val body = when (val result = execute(request)) {
+            HttpResult.Failure -> return null
+            is HttpResult.Success -> result.body
+        }
+        // NOAA answers 204 / an empty body when none of the stations has a
+        // current observation: a successful lookup that found nothing.
+        if (body.isBlank()) return emptyList()
+        val elements = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return null
         // Each element parsed independently: one malformed station must not
         // discard the fifty others sharing its response.
         //
@@ -64,6 +84,11 @@ internal class DefaultNoaaMetarClient @Inject constructor(
             .distinctBy { it.station }
     }
 
+    private sealed interface HttpResult {
+        data class Success(val body: String) : HttpResult
+        data object Failure : HttpResult
+    }
+
     /**
      * `Call.enqueue` behind [suspendCancellableCoroutine], not a blocking
      * `execute()` on `Dispatchers.IO`. F2's `collectLatest` pipeline depends
@@ -72,16 +97,27 @@ internal class DefaultNoaaMetarClient @Inject constructor(
      * gives that; a blocking call would keep reading until its own timeout
      * regardless of what cancelled the coroutine awaiting it.
      */
-    private suspend fun execute(request: Request): String? = suspendCancellableCoroutine { continuation ->
+    private suspend fun execute(request: Request): HttpResult = suspendCancellableCoroutine { continuation ->
         val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                continuation.resume(null)
+                continuation.resume(HttpResult.Failure)
             }
 
             override fun onResponse(call: Call, response: Response) {
-                response.use { resp -> continuation.resume(if (resp.isSuccessful) resp.body.string() else null) }
+                val result = response.use { resp ->
+                    if (!resp.isSuccessful) {
+                        HttpResult.Failure
+                    } else {
+                        try {
+                            HttpResult.Success(resp.body.string())
+                        } catch (e: IOException) {
+                            HttpResult.Failure
+                        }
+                    }
+                }
+                continuation.resume(result)
             }
         })
     }

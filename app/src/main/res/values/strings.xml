@@ -321,6 +321,13 @@
     <string name="settings_airports">AIRPORTS</string>
     <string name="settings_icao_only">Only ICAO airports</string>
     <string name="settings_icao_only_detail">Hides small strips identified only by a local code, in generated routes.</string>
+    <string name="settings_hard_surface_only">Hard-surface runways only</string>
+    <string name="settings_hard_surface_only_detail">Excludes grass, gravel and turf strips from generated routes.</string>
+    <string name="settings_scheduled_service_only">Scheduled service airports only</string>
+    <string name="settings_scheduled_service_only_detail">Limits generated routes to airports with commercial airline service.</string>
+    <string name="settings_min_distance">Minimum leg distance</string>
+    <string name="settings_min_distance_detail">Skips short hops below this distance when generating routes.</string>
+    <string name="settings_min_distance_any">Any</string>
 
     <string name="settings_weather">WEATHER</string>
     <string name="settings_weather_provider_noaa">NOAA</string>
@@ -333,6 +340,14 @@
     <string name="settings_avwx_api_key_hide">Hide key</string>
     <string name="settings_avwx_api_key_clear">Clear key</string>
     <string name="settings_avwx_get_key_action">Get a key at avwx.rest</string>
+
+    <string name="settings_globe">3D GLOBE</string>
+    <string name="settings_globe_backend_auto">Automatic</string>
+    <string name="settings_globe_backend_auto_detail">Tries Vulkan first and falls back to OpenGL ES.</string>
+    <string name="settings_globe_backend_vulkan">Vulkan</string>
+    <string name="settings_globe_backend_vulkan_detail">Forces Vulkan. Applies when the globe reopens.</string>
+    <string name="settings_globe_backend_opengl">OpenGL ES</string>
+    <string name="settings_globe_backend_opengl_detail">Compatibility renderer for devices with Vulkan glitches.</string>
 
     <string name="settings_about">ABOUT</string>
     <!-- %1$s is the upstream snapshot date, an opaque string from the dataset itself
@@ -547,6 +562,8 @@
     <!-- Actions -->
     <string name="route_detail_action_mark_flown">Mark as flown</string>
     <string name="route_detail_action_marked_flown">Marked as flown</string>
+    <string name="route_detail_action_next_leg">Plan next leg</string>
+    <string name="route_detail_action_return_leg">Fly return leg</string>
     <string name="route_detail_action_copy">Copy plan</string>
     <string name="route_detail_action_skyvector">SkyVector</string>
     <string name="route_detail_action_simbrief">SimBrief</string>
@@ -558,18 +575,25 @@
     <string name="route_detail_simbrief_needs_icao">SimBrief needs real ICAO codes, and one of these fields has none.</string>
     <!-- Shown when nothing on the phone can open a link. -->
     <string name="route_detail_no_app">No app on this phone can open that.</string>
-    <!-- Shown when the route has left the list, so marking it flown has no undo. -->
-    <string name="route_detail_mark_flown_unavailable">Generate this route again to mark it flown.</string>
+    <!-- Shown when logging the flight from route detail fails; the button stays retryable. -->
+    <string name="route_detail_mark_flown_failed">Could not log flight. Try again.</string>
 
     <!-- Airports browse (E1) -->
     <string name="airports_title">Airports</string>
     <string name="airports_action_random">Random</string>
     <string name="airports_random_header">Random 50</string>
+    <string name="airport_row_visits">%1$s×</string>
+    <plurals name="airport_visited_count">
+        <item quantity="one">Visited once</item>
+        <item quantity="other">Visited %1$s times</item>
+    </plurals>
 
     <!-- Airport detail (E2) -->
     <string name="airport_detail_not_found_title">Airport not found</string>
     <string name="airport_detail_not_found_message">This airport may have been removed from the dataset.</string>
     <string name="airport_detail_fly_from_here">Fly from here</string>
+    <!-- Country-level typical transition altitude in feet; always shown in ft matching flight-level conventions. -->
+    <string name="airport_detail_transition_altitude">Typical TA %1$s ft</string>
     <!--
         Spoken for the runway diagram, which draws nothing a screen reader can
         read. %1$d is the number of ends drawn, %2$s their idents, comma-separated.

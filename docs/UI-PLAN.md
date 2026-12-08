@@ -2604,27 +2604,25 @@ other's `base_compare.png` — planted, found, and fixed by pointing each captur
 compare directory at the golden's own subdirectory. The CI artifact therefore
 mirrors the goldens tree.
 
-**What the goldens found on their first run.** None of these is fixed here — H5
-is the instrument, and each is a UI change to make and then re-record — but each
-is now pinned by a golden that will change when it is fixed:
+**What the goldens found on their first run (all five fixed).** Each was pinned by
+a golden and subsequently resolved:
 
-1. **Plan cards mirror their text in RTL but not their map.** The map is
-   geographic and correctly stays put; the code row mirrors, so `RJTT` labels the
-   *western* end of the arc. The codes, distance and time on a route card belong
-   to the map and should be forced LTR beneath it (`plan/routes/rtl.png`).
-2. **Airports at 360 dp × font 2.0 collapses the search field** to a narrow
-   column beside the Random button, and the placeholder breaks mid-word
-   (`airports/suggestions/font-2_0.png`). The button should wrap under the field
-   past a width, or the placeholder shorten.
-3. **Airports has no maximum content width**: at 1280 dp the rows run edge to
-   edge while Plan, Fleet and the detail panes stop at `MaxContentWidth`
-   (`airports/suggestions/expanded.png`).
-4. **Two clipped labels on the Plan card at font 2.0**: the filter field label
-   clips to `DEPARTUR` with no ellipsis, and the destination's runway figure
-   loses its unit (`plan/routes/font-2_0.png`).
-5. **Bidi reorders unit suffixes in RTL** — `12,467 ft` sets as `ft 12,467` on
-   every figure in the Airports rows (`airports/suggestions/rtl.png`). A figure and
-   its unit want to be one LTR run.
+1. ~~**Plan cards mirror their text in RTL but not their map.**~~ Fixed in `f8d0974`
+   (`AirportLine` and `FactLine` force LTR beneath the geographic map).
+2. ~~**Airports at 360 dp × font 2.0 collapses the search field**~~ Fixed: `AirportsContent`
+   stacks the search field above `Random` at `fontScale >= 1.3f` and ellipsizes the
+   single-line placeholder (`airports/suggestions/font-2_0.png`).
+3. ~~**Airports has no maximum content width**~~ Fixed: `AirportsContent` centres its
+   column and caps its width at `MaxContentWidth` (`airports/suggestions/expanded.png`).
+4. ~~**Two clipped labels on the Plan card at font 2.0**~~ `FilterField` gained
+   `TextOverflow.Ellipsis` in `f8d0974`, `PlanFilterFields` stacks vertically at
+   `fontScale >= 1.5f` so `DEPARTURE` never truncates, and `AirportEnd` now carries
+   equal weights with a non-breaking space before the unit and `maxLines = 2` so
+   runway lengths wrap after `RWY` rather than losing `ft` (`plan/routes/font-2_0.png`).
+5. ~~**Bidi reorders unit suffixes in RTL**~~ Fixed: `AirportRow` and
+   `StatSummaryStrip` use `asChartFigure()` instead of `withTabularFigures()`,
+   keeping figures with unit suffixes in LTR (`airports/suggestions/rtl.png`,
+   `picker/airport-results/rtl.png`, `logbook/populated/rtl.png`).
 
 **Recorded on Windows, verified on Linux — byte for byte.** Roborazzi declines to
 promise identical pixels across hosts; the first CI run of this branch measured it.
@@ -2778,7 +2776,7 @@ of it, on every surface that names an aircraft. Design canvas:
 | **I6** | Design system | ✅ `AircraftSilhouette`; the route map's plane, 24 dp, in place of the arrowhead where the leg is at least 1.6 plane lengths; `renderSilhouetteMask` for Glance |
 | **I7** | Phone surfaces | ✅ Fleet rows (48 dp, `primary` once flown), Fleet detail hero (planform alone, no dimensions), Plan cards and both route-detail heroes, Stats "Most flown" (28 dp), Logbook (16 dp glyph before the airframe) |
 | **I8** | Widget and watch | ✅ The aircraft widget's two-row band; the challenge map's plane; the watch face's plane. The one-row widgets are unchanged: the four-cell row is full |
-| **I9** | Docs, goldens, performance | 🚧 |
+| **I9** | Docs, goldens, performance | ✅ Goldens recorded across Fleet, Plan, Route detail, Logbook, Stats, and Settings; `:core:mapscene` benchmarked and `startupBaselineProfile` regenerated (`152 ms` median cold start); documented in `DESIGN-SYSTEM.md` |
 
 What the device found:
 

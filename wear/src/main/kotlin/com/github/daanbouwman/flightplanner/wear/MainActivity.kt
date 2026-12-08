@@ -1,5 +1,6 @@
 package com.github.daanbouwman.flightplanner.wear
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -47,6 +48,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_FOCUS_CHALLENGE, false) == true) {
+            feed.focusChallenge()
+        }
+
         setContent {
             val theme by appearance.theme.collectAsStateWithLifecycle()
             WearFlightPlannerTheme(state = theme) {
@@ -69,5 +74,17 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_FOCUS_CHALLENGE, false)) {
+            feed.focusChallenge()
+        }
+    }
+
+    companion object {
+        const val EXTRA_FOCUS_CHALLENGE = "com.github.daanbouwman.flightplanner.wear.FOCUS_CHALLENGE"
     }
 }

@@ -25,6 +25,7 @@ class AirportDetailGoldens : GoldenSuite(subject = "airport-detail", primaryStat
             airport = PlanPreviewData.schiphol,
             runways = PlanPreviewData.schipholRunways,
             metar = schipholVfrMetar,
+            visitCount = 4,
             loading = false,
         ),
     )

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +55,7 @@ import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.PagerScaffoldDefaults
 import androidx.wear.compose.material3.Text
+import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.wear.R
 import com.github.daanbouwman.flightplanner.wear.handoff.HandoffResult
@@ -60,6 +63,7 @@ import com.github.daanbouwman.flightplanner.wear.map.WatchFace
 import com.github.daanbouwman.flightplanner.wear.map.WatchSceneSource
 import com.github.daanbouwman.flightplanner.wear.route.WatchRouteCard
 import com.github.daanbouwman.flightplanner.wear.route.WatchRouteFeedState
+import com.github.daanbouwman.flightplanner.wear.ui.theme.LocalWatchFlightRulesColors
 import com.github.daanbouwman.flightplanner.wear.ui.theme.WearRouteType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -115,6 +119,8 @@ internal fun RouteFeedScreen(
             is WatchRouteFeedState.Ready -> RoutePager(
                 routes = state.routes,
                 outline = state.outline,
+                metarRules = state.metarRules,
+                focusRequestVersion = state.focusRequestVersion,
                 scenes = scenes,
                 onPageSettled = onPageSettled,
                 onOpenOnPhone = onOpenOnPhone,
@@ -128,6 +134,8 @@ internal fun RouteFeedScreen(
 private fun RoutePager(
     routes: List<WatchRouteCard>,
     outline: WorldOutline,
+    metarRules: Map<String, FlightRules>,
+    focusRequestVersion: Int,
     scenes: WatchSceneSource,
     onPageSettled: (Int) -> Unit,
     onOpenOnPhone: (WatchRouteCard) -> Unit,
@@ -135,6 +143,12 @@ private fun RoutePager(
     // The count is read through a lambda, so appending a batch widens the pager
     // in place rather than resetting the wearer to the top of the list.
     val pager = rememberPagerState { routes.size }
+
+    LaunchedEffect(focusRequestVersion) {
+        if (focusRequestVersion > 0 && routes.isNotEmpty()) {
+            pager.scrollToPage(0)
+        }
+    }
 
     LaunchedEffect(pager) {
         // `settledPage`, not `currentPage`: the feed tops up when the wearer
@@ -173,7 +187,13 @@ private fun RoutePager(
         // of the raw `spring()` the invariants forbid outside
         // `:core:designsystem` — a facade `:wear` deliberately cannot reach.
         AnimatedPage(pageIndex = page, pagerState = pager) {
-            RouteFace(route = routes[page], outline = outline, scenes = scenes, onOpenOnPhone = onOpenOnPhone)
+            RouteFace(
+                route = routes[page],
+                outline = outline,
+                metarRules = metarRules,
+                scenes = scenes,
+                onOpenOnPhone = onOpenOnPhone,
+            )
         }
     }
 }
@@ -204,18 +224,28 @@ private fun RoutePager(
 private fun RouteFace(
     route: WatchRouteCard,
     outline: WorldOutline,
+    metarRules: Map<String, FlightRules>,
     scenes: WatchSceneSource,
     onOpenOnPhone: (WatchRouteCard) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     val interactions = remember { MutableInteractionSource() }
-    val description = stringResource(
+    val depRules = metarRules[route.departureIcao]?.takeIf { it != FlightRules.UNKNOWN }
+    val destRules = metarRules[route.destinationIcao]?.takeIf { it != FlightRules.UNKNOWN }
+    val baseDescription = stringResource(
         R.string.route_face_description,
         spellOut(route.departureIcao),
         spellOut(route.destinationIcao),
         route.distanceText,
         route.aircraftName,
     )
+    val depWeather = depRules?.let {
+        stringResource(R.string.route_face_description_weather, spellOut(route.departureIcao), stringResource(it.labelRes()))
+    }
+    val destWeather = destRules?.let {
+        stringResource(R.string.route_face_description_weather, spellOut(route.destinationIcao), stringResource(it.labelRes()))
+    }
+    val description = listOfNotNull(baseDescription, depWeather, destWeather).joinToString(". ")
 
     BoxWithConstraints(
         modifier = Modifier
@@ -252,7 +282,7 @@ private fun RouteFace(
                     end = face * SIDE_INSET_TOP,
                 ),
             horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
             // Each code gets half of what the arrow leaves, rather than taking
             // what it needs in turn. A plain `Row` hands the first child the
@@ -260,14 +290,27 @@ private fun RouteFace(
             // always the *destination* that ran out of room and wrapped —
             // `ZYBA` came out as `ZYB` over `A`. `fill = false` keeps a short
             // code its natural width, so the pair stays optically centred.
-            IcaoCode(code = route.departureIcao, modifier = Modifier.weight(1f, fill = false))
-            RouteArrow(
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            StationHeader(
+                icao = route.departureIcao,
+                rules = depRules,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Box(
                 modifier = Modifier
                     .padding(horizontal = ARROW_GAP_DP.dp)
-                    .size(width = 18.dp, height = 12.dp),
+                    .height(CODE_LINE_HEIGHT_DP.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                RouteArrow(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(width = 18.dp, height = 12.dp),
+                )
+            }
+            StationHeader(
+                icao = route.destinationIcao,
+                rules = destRules,
+                modifier = Modifier.weight(1f, fill = false),
             )
-            IcaoCode(code = route.destinationIcao, modifier = Modifier.weight(1f, fill = false))
         }
 
         Column(
@@ -301,6 +344,55 @@ private fun RouteFace(
             )
         }
     }
+}
+
+@Composable
+private fun StationHeader(
+    icao: String,
+    rules: FlightRules?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier.height(CODE_LINE_HEIGHT_DP.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            IcaoCode(code = icao)
+        }
+        if (rules != null) {
+            FlightRulesBadge(rules = rules)
+        }
+    }
+}
+
+@Composable
+private fun FlightRulesBadge(rules: FlightRules) {
+    val pair = LocalWatchFlightRulesColors.current.pairFor(rules)
+    Text(
+        text = stringResource(rules.labelRes()),
+        style = WearRouteType.chipLabel.copy(
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
+        ),
+        color = pair.onContainer,
+        maxLines = 1,
+        modifier = Modifier
+            .padding(top = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(pair.container)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
+}
+
+private fun FlightRules.labelRes(): Int = when (this) {
+    FlightRules.VFR -> R.string.flight_rules_vfr
+    FlightRules.MVFR -> R.string.flight_rules_mvfr
+    FlightRules.IFR -> R.string.flight_rules_ifr
+    FlightRules.LIFR -> R.string.flight_rules_lifr
+    FlightRules.UNKNOWN -> R.string.flight_rules_vfr
 }
 
 /**
@@ -534,6 +626,7 @@ private const val ARROW_GAP_DP = 5
 
 private const val CODE_MAX_SP = 30
 private const val CODE_MIN_SP = 22
+private const val CODE_LINE_HEIGHT_DP = 32
 private const val PLATE_ALPHA = 0.72f
 private const val ARROW_STROKE_DP = 2.0f
 private const val ARROW_BARB_FRACTION = 0.34f

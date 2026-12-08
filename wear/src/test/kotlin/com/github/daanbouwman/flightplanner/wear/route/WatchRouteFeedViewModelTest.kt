@@ -9,6 +9,7 @@ import com.github.daanbouwman.flightplanner.routing.AirportIndex
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.wear.handoff.HandoffResult
 import com.github.daanbouwman.flightplanner.wear.map.WatchFace
+import com.github.daanbouwman.flightplanner.wear.weather.WatchMetarLookup
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -359,5 +360,125 @@ class WatchRouteFeedViewModelTest {
         val builtKeys = builds.map { it.route }.toSet()
         builtKeys.contains(ready.routes[initialSize].key()) shouldBe true
         builtKeys.contains(ready.routes[initialSize + 1].key()) shouldBe true
+    }
+
+    @Test
+    fun `settling fetches METAR after 400ms and quick swipe cancels prior request`() = runTest(dispatcher) {
+        val fetchedCalls = mutableListOf<List<String>>()
+        val model = WatchRouteFeedViewModel(
+            loadIndex = { testIndex },
+            loadFleet = { testFleet },
+            loadOutline = { WorldOutline.Empty },
+            handoff = { HandoffResult.Sent },
+            generatorDispatcher = dispatcher,
+            buildScene = { _, _, _ -> null },
+            random = Random(42),
+            flightRulesFor = { icaos ->
+                fetchedCalls += icaos
+                WatchMetarLookup(
+                    resolvedStations = icaos.toSet(),
+                    rules = icaos.associateWith { com.github.daanbouwman.flightplanner.model.FlightRules.MVFR },
+                )
+            },
+        )
+        advanceUntilIdle()
+        val ready0 = model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>()
+        val initialCalls = fetchedCalls.size
+
+        // Quick settle on page 1 followed 200ms later by page 2 before 400ms elapses.
+        model.onPageSettled(1)
+        dispatcher.scheduler.advanceTimeBy(200)
+        model.onPageSettled(2)
+        dispatcher.scheduler.advanceTimeBy(300)
+        fetchedCalls shouldHaveSize initialCalls
+
+        dispatcher.scheduler.advanceTimeBy(150)
+        val ready2 = model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>()
+        fetchedCalls shouldHaveSize initialCalls + 1
+        val expectedCodes = listOf(ready2.routes[2].departureIcao, ready2.routes[2].destinationIcao)
+        fetchedCalls.last() shouldBe expectedCodes
+        ready2.metarRules[ready2.routes[2].departureIcao] shouldBe
+            com.github.daanbouwman.flightplanner.model.FlightRules.MVFR
+        ready0.routes.isNotEmpty() shouldBe true
+    }
+
+    @Test
+    fun `a resolved lookup with no rule clears the stale badge but a failed one keeps it`() = runTest(dispatcher) {
+        var mode = "rule"
+        val model = WatchRouteFeedViewModel(
+            loadIndex = { testIndex },
+            loadFleet = { testFleet },
+            loadOutline = { WorldOutline.Empty },
+            handoff = { HandoffResult.Sent },
+            generatorDispatcher = dispatcher,
+            buildScene = { _, _, _ -> null },
+            random = Random(42),
+            flightRulesFor = { icaos ->
+                when (mode) {
+                    "rule" -> WatchMetarLookup(
+                        icaos.toSet(),
+                        icaos.associateWith { com.github.daanbouwman.flightplanner.model.FlightRules.VFR },
+                    )
+                    "failed" -> WatchMetarLookup.Empty
+                    else -> WatchMetarLookup(icaos.toSet(), emptyMap())
+                }
+            },
+        )
+        advanceUntilIdle()
+        model.onPageSettled(0)
+        advanceUntilIdle()
+        val dep = model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().routes[0].departureIcao
+        model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().metarRules[dep] shouldBe
+            com.github.daanbouwman.flightplanner.model.FlightRules.VFR
+
+        mode = "failed"
+        model.onPageSettled(0)
+        advanceUntilIdle()
+        model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().metarRules[dep] shouldBe
+            com.github.daanbouwman.flightplanner.model.FlightRules.VFR
+
+        mode = "none"
+        model.onPageSettled(0)
+        advanceUntilIdle()
+        model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>().metarRules.containsKey(dep) shouldBe false
+    }
+
+    @Test
+    fun `focusChallenge places daily challenge at index 0 and bumps focusRequestVersion`() = runTest(dispatcher) {
+        val challengeCard = WatchRouteCard(
+            departureIcao = "EKCH",
+            destinationIcao = "LFPG",
+            distanceNm = 550,
+            distanceText = "550 NM",
+            eteText = "1:15",
+            aircraftName = "Boeing 737-800",
+            aircraftTypeCode = "B738",
+            arc = testIndex.let {
+                com.github.daanbouwman.flightplanner.routing.RouteArc.sampleGeographic(55.62, 12.66, 49.01, 2.55)
+            },
+        )
+        val model = WatchRouteFeedViewModel(
+            loadIndex = { testIndex },
+            loadFleet = { testFleet },
+            loadOutline = { WorldOutline.Empty },
+            handoff = { HandoffResult.Sent },
+            generatorDispatcher = dispatcher,
+            buildScene = { _, _, _ -> null },
+            random = Random(42),
+            loadChallenge = {
+                com.github.daanbouwman.flightplanner.wear.tile.DailyChallengeTileState.Ready(
+                    card = challengeCard,
+                    date = java.time.LocalDate.of(2026, 12, 7),
+                )
+            },
+        )
+        advanceUntilIdle()
+
+        model.focusChallenge()
+        advanceUntilIdle()
+
+        val focused = model.state.value.shouldBeInstanceOf<WatchRouteFeedState.Ready>()
+        focused.focusRequestVersion shouldBe 1
+        focused.routes.first().key() shouldBe challengeCard.key()
     }
 }

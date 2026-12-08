@@ -29,13 +29,13 @@ import com.github.daanbouwman.flightplanner.routing.WorldOutlineCodec
  */
 internal object PlanPreviewData {
 
-    val schiphol = airport(1, "EHAM", "Amsterdam Airport Schiphol", 52.3086, 4.7639, 12467)
-    val haneda = airport(2, "RJTT", "Tokyo Haneda International", 35.5533, 139.7811, 11811)
-    val kennedy = airport(3, "KJFK", "John F Kennedy International", 40.6398, -73.7789, 14511)
-    val innsbruck = airport(4, "LOWI", "Innsbruck", 47.2602, 11.3439, 6562)
-    val rotterdam = airport(5, "EHRD", "Rotterdam The Hague", 51.9569, 4.4372, 7218)
-    val oslo = airport(6, "ENGM", "Oslo Gardermoen", 60.1939, 11.1004, 11811)
-    val rome = airport(7, "LIRF", "Rome Fiumicino", 41.8003, 12.2389, 12795)
+    val schiphol = airport(1, "EHAM", "Amsterdam Airport Schiphol", 52.3086, 4.7639, 12467, country = "NL")
+    val haneda = airport(2, "RJTT", "Tokyo Haneda International", 35.5533, 139.7811, 11811, country = "JP")
+    val kennedy = airport(3, "KJFK", "John F Kennedy International", 40.6398, -73.7789, 14511, country = "US")
+    val innsbruck = airport(4, "LOWI", "Innsbruck", 47.2602, 11.3439, 6562, country = "AT")
+    val rotterdam = airport(5, "EHRD", "Rotterdam The Hague", 51.9569, 4.4372, 7218, country = "NL")
+    val oslo = airport(6, "ENGM", "Oslo Gardermoen", 60.1939, 11.1004, 11811, country = "NO")
+    val rome = airport(7, "LIRF", "Rome Fiumicino", 41.8003, 12.2389, 12795, country = "IT")
 
     val boeing = aircraft(1, "Boeing", "777-300ER", "B77W", "Wide-body", range = 7370, cruise = 490)
     val cessna = aircraft(2, "Textron Aviation", "Cessna 172", "C172", "Light", range = 640, cruise = 122)
@@ -156,6 +156,7 @@ internal object PlanPreviewData {
         latitude: Double,
         longitude: Double,
         runwayFt: Int,
+        country: String = "NL",
     ) = Airport(
         id = id,
         icao = icao,
@@ -163,7 +164,7 @@ internal object PlanPreviewData {
         latitude = latitude,
         longitude = longitude,
         elevationFt = 0,
-        country = "NL",
+        country = country,
         municipality = name,
         sizeClass = AirportSizeClass.LARGE,
         longestRunwayFt = runwayFt,

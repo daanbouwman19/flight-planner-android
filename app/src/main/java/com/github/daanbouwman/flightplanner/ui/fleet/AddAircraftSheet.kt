@@ -21,8 +21,9 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +73,7 @@ fun AddAircraftSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
 
     var manufacturer by rememberSaveable { mutableStateOf("") }
     var variant by rememberSaveable { mutableStateOf("") }
@@ -191,9 +192,9 @@ fun AddAircraftSheet(
                             variant = variant.trim(),
                             icaoCode = icaoCode.trim().uppercase(),
                             flown = false,
-                            rangeNm = displayDistanceToNm(range ?: 0, unit),
+                            rangeNm = displayDistanceToNm(range, unit),
                             category = category.trim(),
-                            cruiseSpeedKt = displaySpeedToKt(cruise ?: 0, unit),
+                            cruiseSpeedKt = displaySpeedToKt(cruise, unit),
                             dateFlown = null,
                             takeoffDistanceMeters = takeoff?.let { displayLengthToTakeoffMeters(it, unit) },
                         ),

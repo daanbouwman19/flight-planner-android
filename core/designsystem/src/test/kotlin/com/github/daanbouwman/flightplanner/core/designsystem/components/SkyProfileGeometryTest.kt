@@ -521,4 +521,118 @@ class SkyProfileGeometryTest {
         WeatherPhenomenon.MIST.kind shouldBe PhenomenonKind.OBSCURATION
         PresentWeather(phenomena = listOf(WeatherPhenomenon.MIST)).isFogOrMist shouldBe true
     }
+
+    // --- wind gusts, seamless drift, and snow depth ------------------------
+
+    @Test
+    fun `drift crossings are whole integers that climb monotonically with altitude`() {
+        val low = driftCrossingCount(0.20f)
+        val mid = driftCrossingCount(0.55f)
+        val high = driftCrossingCount(0.85f)
+
+        low shouldBe 1
+        mid shouldBeGreaterThan low
+        high shouldBeGreaterThan mid
+    }
+
+    @Test
+    fun `effective drift period scales inversely with cross-plane wind and turns off in calm or headwind`() {
+        effectiveDriftPeriodMillis(windSpeedKt = 0, driftComponent = 1f) shouldBe 0
+        effectiveDriftPeriodMillis(windSpeedKt = 15, driftComponent = 0f) shouldBe 0
+        effectiveDriftPeriodMillis(windSpeedKt = 20, driftComponent = 1f) shouldBeGreaterThan 0
+        effectiveDriftPeriodMillis(windSpeedKt = 5, driftComponent = 1f) shouldBeGreaterThan
+            effectiveDriftPeriodMillis(windSpeedKt = 25, driftComponent = 1f)
+    }
+
+    @Test
+    fun `gust surge is zero without gusts and grows toward 1 with stronger gusts`() {
+        gustSurgeFactor(windSpeedKt = 12, windGustKt = null) shouldBe 0f
+        gustSurgeFactor(windSpeedKt = 12, windGustKt = 12) shouldBe 0f
+        val lightGust = gustSurgeFactor(windSpeedKt = 12, windGustKt = 18)
+        val strongGust = gustSurgeFactor(windSpeedKt = 12, windGustKt = 32)
+        lightGust shouldBeGreaterThan 0f
+        strongGust shouldBe 1f
+    }
+
+    @Test
+    fun `gust offset is seamless at cycle ends and silent without surge`() {
+        val surge = gustSurgeFactor(windSpeedKt = 15, windGustKt = 27)
+        gustOffsetFraction(phase = 0f, surge = surge) shouldBe 0f
+        gustOffsetFraction(phase = 1f, surge = surge) shouldBe 0f
+        gustOffsetFraction(phase = 0.2f, surge = 0f) shouldBe 0f
+        gustOffsetFraction(phase = 0.2f, surge = surge) shouldBeGreaterThan 0f
+    }
+
+    @Test
+    fun `snow cap deepens with reported snow depth and stays bounded`() {
+        val unreported = snowCapFraction(null)
+        val light = snowCapFraction(1.0)
+        val deep = snowCapFraction(18.0)
+
+        unreported shouldBeGreaterThan 0f
+        deep shouldBeGreaterThan light
+        deep shouldBeLessThanOrEqual 1f
+    }
+
+    @Test
+    fun `perpendicular 180 degree wind disables drift and gust modulation despite tiny floating-point component`() {
+        val drift = sectionDrift(windFromDeg = 180)
+        val period = effectiveDriftPeriodMillis(windSpeedKt = 15, driftComponent = drift)
+        period shouldBe 0
+        boundedGustOffsetFraction(
+            phase = 0.25f,
+            surge = gustSurgeFactor(windSpeedKt = 15, windGustKt = 27),
+            crossings = 1,
+            driftPeriodMillis = period,
+        ) shouldBe 0f
+    }
+
+    @Test
+    fun `gust travel stays monotonically downwind for 27015G27KT and across wind speeds`() {
+        val surge = gustSurgeFactor(windSpeedKt = 15, windGustKt = 27)
+        val driftPeriod = effectiveDriftPeriodMillis(windSpeedKt = 15, driftComponent = sectionDrift(270))
+        driftPeriod shouldBeGreaterThan 0
+
+        for (crossings in intArrayOf(1, 2, 3)) {
+            var previousTravel = -1f
+            for (ms in 0..10_000 step 50) {
+                val driftProgress = (ms % driftPeriod).toFloat() / driftPeriod.toFloat()
+                // Only check continuity inside a single drift cycle (avoid wrap drop at ms == k * driftPeriod)
+                val cycle = ms / driftPeriod
+                val prevCycle = ((ms - 50).coerceAtLeast(0)) / driftPeriod
+                val gustPhase = (ms % GustPeriodMillis).toFloat() / GustPeriodMillis.toFloat()
+                val travel = deckTravelFraction(driftProgress, crossings, gustPhase, surge, driftPeriod)
+                if (ms > 0 && cycle == prevCycle) {
+                    (travel >= previousTravel) shouldBe true
+                }
+                previousTravel = travel
+            }
+            deckTravelFraction(0f, crossings, 0f, surge, driftPeriod) shouldBe 0f
+            deckTravelFraction(0f, crossings, 1f, surge, driftPeriod) shouldBe 0f
+        }
+    }
+
+    @Test
+    fun `pure ground geometry helpers produce expected segments and bounded snow profile`() {
+        val dry = dryGroundTicks(width = 100f, airBottom = 80f, groundHeight = 20f, stepPx = 18f, tickHeightPx = 4f, slantPx = 1f)
+        dry.size shouldBeGreaterThan 0
+        dry.all { it.startY > 80f && it.endY > it.startY } shouldBe true
+
+        val wet = wetGroundSegments(width = 90f, airBottom = 80f, groundHeight = 20f)
+        wet.size shouldBe 3
+        wet.all { it.startY == it.endY && it.endX > it.startX } shouldBe true
+
+        val shallowSnow = snowDriftProfile(width = 100f, airBottom = 80f, groundHeight = 20f, depthInches = 1.0, stepPx = 10f)
+        val deepSnow = snowDriftProfile(width = 100f, airBottom = 80f, groundHeight = 20f, depthInches = 12.0, stepPx = 10f)
+        shallowSnow.ridgePoints.size shouldBeGreaterThan 0
+        deepSnow.glazeDepthPx shouldBeGreaterThan shallowSnow.glazeDepthPx
+
+        val frost = frostGroundSpikes(width = 100f, airBottom = 80f, groundHeight = 20f, stepPx = 11f, spikePx = 3f)
+        frost.size shouldBeGreaterThan 0
+        frost.all { it.startY == 80f && it.endY > 80f } shouldBe true
+
+        val icy = icyGroundStreaks(width = 100f, airBottom = 80f, glazeDepthPx = 6f, stepPx = 22f)
+        icy.size shouldBeGreaterThan 0
+        icy.all { it.endX <= it.startX && it.endY > it.startY } shouldBe true
+    }
 }

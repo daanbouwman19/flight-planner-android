@@ -29,7 +29,7 @@ import java.nio.ByteOrder
 object AirportIndexCodec {
 
     private const val MAGIC = 0x46504958 // "FPIX"
-    private const val VERSION = 2
+    private const val VERSION = 3
 
     /**
      * Magic, version, airport count, and one word of padding.

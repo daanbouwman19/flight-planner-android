@@ -39,11 +39,12 @@ fun main(args: Array<String>) {
     if (!versionFile.isFile) {
         fail("Version sidecar missing: $versionFile. Run ./gradlew :tools:airportdb:run")
     }
-    if (versionFile.readText().trim() != schema.identityHash) {
+    val expectedVersion = assetVersionStamp(schema.identityHash, opts.output)
+    if (versionFile.readText().trim() != expectedVersion) {
         fail(
             "Version sidecar is stale.\n" +
-                "  sidecar: ${versionFile.readText().trim()}\n" +
-                "  schema : ${schema.identityHash}\n" +
+                "  sidecar : ${versionFile.readText().trim()}\n" +
+                "  expected: $expectedVersion\n" +
                 "  Fix: ./gradlew :tools:airportdb:run",
         )
     }

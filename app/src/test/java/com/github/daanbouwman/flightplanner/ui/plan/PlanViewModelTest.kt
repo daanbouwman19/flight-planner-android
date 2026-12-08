@@ -8,6 +8,7 @@ import com.github.daanbouwman.flightplanner.core.database.airport.IndexLoadTimin
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.FleetRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
+import com.github.daanbouwman.flightplanner.core.database.user.UserTransactionRunner
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.ThemeChoice
 import com.github.daanbouwman.flightplanner.index.AirportIndexProvider
 import com.github.daanbouwman.flightplanner.index.IndexState
@@ -20,6 +21,7 @@ import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.model.Runway
 import com.github.daanbouwman.flightplanner.routing.AirportIndex
 import com.github.daanbouwman.flightplanner.routing.AirportIndexBuilder
+import com.github.daanbouwman.flightplanner.routing.GreatCircle
 import com.github.daanbouwman.flightplanner.routing.WorldOutline
 import com.github.daanbouwman.flightplanner.settings.AppSettings
 import com.github.daanbouwman.flightplanner.settings.SettingsRepository
@@ -57,7 +59,10 @@ import kotlin.test.Test
  * destination search is a genuine distance test and a fixture of airports at
  * (0,0), (0,1), (0,2) exercises none of it.
  */
-private data class Fixture(val airports: List<Airport>) {
+private data class Fixture(
+    val airports: List<Airport>,
+    val scheduledIds: Set<Int> = emptySet(),
+) {
 
     val index: AirportIndex = AirportIndexBuilder(airports.size).apply {
         airports.forEach { airport ->
@@ -69,9 +74,10 @@ private data class Fixture(val airports: List<Airport>) {
                 longestRunway = airport.longestRunwayFt,
                 packedFlags = AirportIndex.packFlags(
                     hasIcao = airport.hasIcaoCode,
-                    hardSurface = true,
+                    hardSurface = airport.hasHardSurface,
                     lighting = true,
                     sizeClass = airport.sizeClass,
+                    scheduledService = airport.id in scheduledIds,
                 ),
             )
         }
@@ -86,6 +92,7 @@ private fun airport(
     lon: Double,
     runway: Int,
     hasIcaoCode: Boolean = true,
+    hasHardSurface: Boolean = true,
 ) = Airport(
     id = id,
     icao = icao,
@@ -98,7 +105,7 @@ private fun airport(
     sizeClass = AirportSizeClass.LARGE,
     longestRunwayFt = runway,
     runwayCount = 2,
-    hasHardSurface = true,
+    hasHardSurface = hasHardSurface,
     hasIcaoCode = hasIcaoCode,
 )
 
@@ -119,6 +126,15 @@ private val fixture = Fixture(
  */
 private val icaoMixedFixture = Fixture(
     fixture.airports + airport(6, "EH99", "Hilversum", 52.18, 5.19, 12000, hasIcaoCode = false),
+)
+
+private val surfaceMixedFixture = Fixture(
+    fixture.airports + airport(7, "EHST", "Texel", 53.11, 4.83, 12000, hasHardSurface = false),
+)
+
+private val scheduledMixedFixture = Fixture(
+    airports = fixture.airports + airport(8, "EHLE", "Lelystad", 52.46, 5.53, 12000),
+    scheduledIds = setOf(1, 2, 3, 4, 5),
 )
 
 private fun spec(id: Int, code: String, range: Int, flown: Boolean = false) = AircraftSpec(
@@ -154,6 +170,7 @@ private class TestIndexProvider(
 
 private class FakeFleetRepository(initial: List<AircraftSpec>) : FleetRepository {
     private val state = MutableStateFlow(initial)
+    var setFlownFailure: Throwable? = null
 
     override fun observeFleet(): Flow<List<AircraftSpec>> = state
     override fun observeNotFlownCount(): Flow<Int> = state.map { fleet -> fleet.count { !it.flown } }
@@ -162,6 +179,7 @@ private class FakeFleetRepository(initial: List<AircraftSpec>) : FleetRepository
     override suspend fun count(): Int = state.value.size
 
     override suspend fun setFlown(id: Int, flown: Boolean, on: LocalDate) {
+        setFlownFailure?.let { throw it }
         state.value = state.value.map {
             if (it.id == id) it.copy(flown = flown, dateFlown = if (flown) on.toString() else null) else it
         }
@@ -184,6 +202,17 @@ private class FakeLogbookRepository : LogbookRepository {
 
     override fun observeAll(): Flow<List<FlightRecord>> = MutableStateFlow(records.toList())
     override fun observeCount(): Flow<Int> = MutableStateFlow(records.size)
+    override fun observeVisitedAirportCounts(): Flow<Map<String, Int>> = MutableStateFlow(
+        buildMap {
+            for (row in records) {
+                put(row.departureIcao, (get(row.departureIcao) ?: 0) + 1)
+                put(row.arrivalIcao, (get(row.arrivalIcao) ?: 0) + 1)
+            }
+        },
+    )
+    override fun observeVisitCount(icao: String): Flow<Int> = MutableStateFlow(
+        records.count { it.departureIcao == icao } + records.count { it.arrivalIcao == icao },
+    )
     override suspend fun all(): List<FlightRecord> = records.toList()
     override suspend fun page(limit: Int, offset: Int): List<FlightRecord> = records.drop(offset).take(limit)
 
@@ -265,8 +294,13 @@ private class FakeSettingsRepository(initial: AppSettings? = AppSettings()) : Se
     override fun setDynamicColour(enabled: Boolean) = update { it.copy(dynamicColour = enabled) }
     override fun setUnitSystem(system: UnitSystem) = update { it.copy(unitSystem = system) }
     override fun setIcaoOnly(enabled: Boolean) = update { it.copy(icaoOnly = enabled) }
+    override fun setRequireHardSurface(enabled: Boolean) = update { it.copy(requireHardSurface = enabled) }
+    override fun setScheduledServiceOnly(enabled: Boolean) = update { it.copy(scheduledServiceOnly = enabled) }
+    override fun setMinDistanceNm(distanceNm: Int) = update { it.copy(minDistanceNm = distanceNm.coerceAtLeast(0)) }
     override fun setWeatherProvider(provider: WeatherProvider) = update { it.copy(weatherProvider = provider) }
     override fun setAvwxApiKey(key: String?) = update { it.copy(avwxApiKey = key) }
+    override fun setGlobeBackend(backend: com.github.daanbouwman.flightplanner.feature.globe.GlobeBackend) =
+        update { it.copy(globeBackend = backend) }
 }
 
 /**
@@ -327,6 +361,7 @@ class PlanViewModelTest {
             worldOutlineLoader = { WorldOutline.Empty },
             settingsRepository = settingsRepository,
             weatherRepository = weatherRepository,
+            userTransactionRunner = UserTransactionRunner.Passthrough,
             defaultDispatcher = dispatcher,
         )
         backgroundScope.launch(dispatcher) { model.uiState.collect {} }
@@ -412,6 +447,82 @@ class PlanViewModelTest {
             (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
             afterToggle.routes.none { it.departure.id == 6 || it.destination.id == 6 } shouldBe true
             afterToggle.routes.all { it.departure.hasIcaoCode && it.destination.hasIcaoCode } shouldBe true
+        }
+    }
+
+    @Test
+    fun `enabling hard-surface-only in settings regenerates live and excludes soft-surface strips`() {
+        val settingsRepository = FakeSettingsRepository()
+        planTest(
+            index = surfaceMixedFixture.index,
+            airports = FakeAirportRepository(surfaceMixedFixture),
+            settingsRepository = settingsRepository,
+        ) { model ->
+            val seenBefore = buildSet {
+                repeat(3) {
+                    model.generate()
+                    advanceUntilIdle()
+                    model.uiState.value.routes.forEach { add(it.departure.id); add(it.destination.id) }
+                }
+            }
+            (7 in seenBefore) shouldBe true
+
+            val beforeToggle = model.uiState.value.routes
+            settingsRepository.setRequireHardSurface(true)
+            advanceUntilIdle()
+
+            val afterToggle = model.uiState.value
+            afterToggle.status shouldBe PlanStatus.Ready
+            (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
+            afterToggle.routes.none { it.departure.id == 7 || it.destination.id == 7 } shouldBe true
+            afterToggle.routes.all { it.departure.hasHardSurface && it.destination.hasHardSurface } shouldBe true
+        }
+    }
+
+    @Test
+    fun `enabling scheduled-service-only in settings regenerates live and excludes non-scheduled airports`() {
+        val settingsRepository = FakeSettingsRepository()
+        planTest(
+            index = scheduledMixedFixture.index,
+            airports = FakeAirportRepository(scheduledMixedFixture),
+            settingsRepository = settingsRepository,
+        ) { model ->
+            val seenBefore = buildSet {
+                repeat(3) {
+                    model.generate()
+                    advanceUntilIdle()
+                    model.uiState.value.routes.forEach { add(it.departure.id); add(it.destination.id) }
+                }
+            }
+            (8 in seenBefore) shouldBe true
+
+            val beforeToggle = model.uiState.value.routes
+            settingsRepository.setScheduledServiceOnly(true)
+            advanceUntilIdle()
+
+            val afterToggle = model.uiState.value
+            afterToggle.status shouldBe PlanStatus.Ready
+            (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
+            afterToggle.routes.none { it.departure.id == 8 || it.destination.id == 8 } shouldBe true
+        }
+    }
+
+    @Test
+    fun `setting a minimum leg distance in settings regenerates live and honours the floor`() {
+        val settingsRepository = FakeSettingsRepository()
+        planTest(settingsRepository = settingsRepository) { model ->
+            val seenShortBefore = model.uiState.value.routes.any { it.distanceNm < 250 }
+            seenShortBefore shouldBe true
+
+            val beforeToggle = model.uiState.value.routes
+            settingsRepository.setMinDistanceNm(250)
+            advanceUntilIdle()
+
+            val afterToggle = model.uiState.value
+            afterToggle.status shouldBe PlanStatus.Ready
+            (afterToggle.routes.first().id != beforeToggle.first().id) shouldBe true
+            afterToggle.routes.isNotEmpty() shouldBe true
+            afterToggle.routes.all { it.distanceNm >= 250 } shouldBe true
         }
     }
 
@@ -886,4 +997,236 @@ class PlanViewModelTest {
      * re-ranked search would return exactly what the first one did. Covering it
      * needs an instrumented test in `:core:database` against a real Room build.
      */
+
+    @Test
+    fun `markFlownRoute logs and undoes a leg not in the current batch using trusted app data`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        val customAirports = FakeAirportRepository(
+            Fixture(
+                fixture.airports + airport(9, "KJFK", "New York", 40.64, -73.78, 14511),
+            ),
+        )
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            airports = customAirports,
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            model.generate()
+            advanceUntilIdle()
+            val batchSizeBefore = model.uiState.value.routes.size
+
+            val events = mutableListOf<PlanEvent>()
+            val collector = launch { model.events.collect { events += it } }
+
+            val ok = model.markFlownRoute(
+                departureIcao = "KJFK",
+                destinationIcao = "EGLL",
+                aircraftId = 1,
+            )
+            advanceUntilIdle()
+
+            val expectedDistanceNm = GreatCircle.distanceNm(40.64, -73.78, 51.47, -0.45)
+            ok shouldBe true
+            logbook.records shouldHaveSize 1
+            logbook.records.single().departureIcao shouldBe "KJFK"
+            logbook.records.single().arrivalIcao shouldBe "EGLL"
+            logbook.records.single().distanceNm shouldBe expectedDistanceNm
+            fleet.byId(1)!!.flown shouldBe true
+            val loggedRecordId = logbook.records.single().id
+            events.last() shouldBe PlanEvent.FlightLogged("KJFK", "EGLL", loggedRecordId)
+            model.uiState.value.routes shouldHaveSize batchSizeBefore
+
+            model.undoMarkFlown(loggedRecordId)
+            advanceUntilIdle()
+
+            logbook.records shouldHaveSize 0
+            fleet.byId(1)!!.flown shouldBe false
+            model.uiState.value.routes shouldHaveSize batchSizeBefore
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun `undoMarkFlown ignores stale recordId after a newer flight has been logged`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            val first = model.uiState.value.routes[0]
+            val second = model.uiState.value.routes[1]
+            model.markFlown(first)
+            advanceUntilIdle()
+            val firstRecordId = logbook.records.single().id
+
+            model.markFlown(second)
+            advanceUntilIdle()
+            logbook.records shouldHaveSize 2
+
+            // Tapping Undo on the first flight's snackbar must not reverse the second flight.
+            model.undoMarkFlown(firstRecordId)
+            advanceUntilIdle()
+            logbook.records shouldHaveSize 2
+            fleet.byId(1)!!.flown shouldBe true
+            (second in model.uiState.value.routes) shouldBe false
+        }
+    }
+
+    @Test
+    fun `markFlownRoute rejects unknown airports, same-airport legs, or unknown aircraft without writing`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            val okUnknownAirport = model.markFlownRoute("ZZZZ", "EGLL", aircraftId = 1)
+            val okSameAirport = model.markFlownRoute("EHAM", "EHAM", aircraftId = 1)
+            val okUnknownAircraft = model.markFlownRoute("EHAM", "EGLL", aircraftId = 999)
+            advanceUntilIdle()
+
+            okUnknownAirport shouldBe false
+            okSameAirport shouldBe false
+            okUnknownAircraft shouldBe false
+            logbook.records shouldHaveSize 0
+            fleet.byId(1)!!.flown shouldBe false
+        }
+    }
+
+    @Test
+    fun `undoMarkFlown does not restore card when the database reversal fails`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            val row = model.uiState.value.routes.first()
+            model.markFlown(row)
+            advanceUntilIdle()
+            (row in model.uiState.value.routes) shouldBe false
+
+            fleet.setFlownFailure = RuntimeException("transient failure")
+            model.undoMarkFlown()
+            advanceUntilIdle()
+            (row in model.uiState.value.routes) shouldBe false
+
+            // Undo slot stayed intact so retry succeeds and restores the card.
+            fleet.setFlownFailure = null
+            model.undoMarkFlown()
+            advanceUntilIdle()
+            (row in model.uiState.value.routes) shouldBe true
+            logbook.records shouldHaveSize 0
+            fleet.byId(1)!!.flown shouldBe false
+        }
+    }
+
+    @Test
+    fun `Not Flown appends exclude an aircraft logged as flown after the batch was prepared`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            model.setMode(PlanMode.NotFlown)
+            advanceUntilIdle()
+            val row = model.uiState.value.routes.first()
+            model.markFlown(row)
+            advanceUntilIdle()
+            val countAfterMark = model.uiState.value.routes.size
+
+            // The sole aircraft is now flown, so appending in Not Flown mode must not add it again.
+            model.loadMore()
+            advanceUntilIdle()
+            model.uiState.value.routes shouldHaveSize countAfterMark
+        }
+    }
+
+    @Test
+    fun `markFlownRoute rolls back logbook insert when setFlown fails so retry does not duplicate`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000))).apply {
+            setFlownFailure = RuntimeException("disk full")
+        }
+        val customAirports = FakeAirportRepository(
+            Fixture(
+                fixture.airports + airport(9, "KJFK", "New York", 40.64, -73.78, 14511),
+            ),
+        )
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            airports = customAirports,
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            val firstAttempt = model.markFlownRoute("KJFK", "EGLL", aircraftId = 1)
+            advanceUntilIdle()
+
+            firstAttempt shouldBe false
+            logbook.records shouldHaveSize 0
+            fleet.byId(1)!!.flown shouldBe false
+
+            fleet.setFlownFailure = null
+            val retryAttempt = model.markFlownRoute("KJFK", "EGLL", aircraftId = 1)
+            advanceUntilIdle()
+
+            retryAttempt shouldBe true
+            logbook.records shouldHaveSize 1
+            fleet.byId(1)!!.flown shouldBe true
+        }
+    }
+
+    @Test
+    fun `undoMarkFlown reverses DB writes without splicing row back after routing filter replaces batch`() {
+        val logbook = FakeLogbookRepository()
+        val settings = FakeSettingsRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+            settingsRepository = settings,
+        ) { model ->
+            val originalRow = model.uiState.value.routes.first()
+            model.markFlown(originalRow)
+            advanceUntilIdle()
+            logbook.records shouldHaveSize 1
+
+            // Change a routing filter so `listGeneration` ticks while `selection.generation` does not.
+            settings.setMinDistanceNm(300)
+            advanceUntilIdle()
+            val filteredRows = model.uiState.value.routes
+
+            model.undoMarkFlown()
+            advanceUntilIdle()
+
+            logbook.records shouldHaveSize 0
+            fleet.byId(1)!!.flown shouldBe false
+            model.uiState.value.routes shouldBe filteredRows
+        }
+    }
+
+    @Test
+    fun `planNextLeg atomically locks departure and switches to selected aircraft`() = planTest { model ->
+        val nextDeparture = fixture.airports.first { it.icao == "EGLL" }
+        val chosenAircraft = spec(1, "B738", 3000)
+
+        model.planNextLeg(nextDeparture, chosenAircraft)
+        advanceUntilIdle()
+
+        val state = model.uiState.value
+        state.lockedDeparture shouldBe nextDeparture
+        state.selectedAircraft shouldBe chosenAircraft
+        state.mode shouldBe PlanMode.SelectedAircraft
+        state.routes.isNotEmpty() shouldBe true
+        state.routes.all { it.departure.icao == "EGLL" && it.aircraft.id == 1 } shouldBe true
+    }
 }

@@ -36,6 +36,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.components.EmptySt
 import com.github.daanbouwman.flightplanner.core.designsystem.components.LightDarkPreview
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.FlightMotion
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
+import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.AirportSizeClass
 import com.github.daanbouwman.flightplanner.navigation.Destination
@@ -72,12 +73,14 @@ import com.github.daanbouwman.flightplanner.ui.chrome.rememberContentInsets
 fun RouteDetailPane(
     state: RouteDetailPaneState?,
     snackbarHostState: SnackbarHostState,
-    onMarkFlown: (Destination.RouteDetail) -> Boolean,
+    onMarkFlown: suspend (Destination.RouteDetail) -> Boolean,
     onFlownConfirmed: () -> Unit,
     onOpenAirport: (Airport) -> Unit,
     modifier: Modifier = Modifier,
     /** Whether the route is already in the logbook (disables Mark as Flown). */
     alreadyFlown: Boolean = false,
+    onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
+    onFlyReturnLeg: ((Destination.RouteDetail) -> Unit)? = null,
 ) {
     val contentInsets = rememberContentInsets()
 
@@ -122,6 +125,8 @@ fun RouteDetailPane(
                     onFlownConfirmed = onFlownConfirmed,
                     onOpenAirport = onOpenAirport,
                     alreadyFlown = alreadyFlown,
+                    onFlyNextLeg = onFlyNextLeg,
+                    onFlyReturnLeg = onFlyReturnLeg,
                 )
             }
 
@@ -148,10 +153,12 @@ private fun RouteDetailPaneContent(
     state: RouteDetailPaneState?,
     contentPadding: PaddingValues,
     snackbarHostState: SnackbarHostState,
-    onMarkFlown: (Destination.RouteDetail) -> Boolean,
+    onMarkFlown: suspend (Destination.RouteDetail) -> Boolean,
     onFlownConfirmed: () -> Unit,
     onOpenAirport: (Airport) -> Unit,
     alreadyFlown: Boolean,
+    onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)?,
+    onFlyReturnLeg: ((Destination.RouteDetail) -> Unit)?,
 ) {
     if (state == null) {
         Box(
@@ -207,6 +214,8 @@ private fun RouteDetailPaneContent(
             // top of that would be two motions for one change.
             animateEntrance = false,
             alreadyFlown = alreadyFlown,
+            onFlyNextLeg = onFlyNextLeg,
+            onFlyReturnLeg = onFlyReturnLeg?.let { handler -> { handler(route) } },
         )
     }
 }

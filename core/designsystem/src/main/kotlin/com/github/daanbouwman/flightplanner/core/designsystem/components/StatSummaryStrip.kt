@@ -16,7 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.FlightMotion
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
-import com.github.daanbouwman.flightplanner.core.designsystem.theme.withTabularFigures
+import com.github.daanbouwman.flightplanner.core.designsystem.theme.asChartFigure
 import java.util.Locale
 
 /**
@@ -67,7 +67,7 @@ fun StatSummaryStrip(tiles: List<StatTile>, modifier: Modifier = Modifier) {
             ) {
                 Text(
                     text = tile.format(animated),
-                    style = MaterialTheme.typography.titleLarge.withTabularFigures(),
+                    style = MaterialTheme.typography.titleLarge.asChartFigure(),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(

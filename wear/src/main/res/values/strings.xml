@@ -11,4 +11,16 @@
     <string name="handoff_failed">Could not reach your phone</string>
     <string name="label_distance">DIST</string>
     <string name="label_time">TIME</string>
+
+    <string name="tile_challenge_label">Today\'s challenge</string>
+    <string name="tile_challenge_description">Daily route sized for the fleet. Tap to open in Flight Planner.</string>
+    <string name="tile_challenge_eyebrow">TODAY\'S LEG</string>
+    <string name="tile_challenge_unavailable">No daily leg available</string>
+    <string name="tile_challenge_open">Open</string>
+
+    <string name="flight_rules_vfr">VFR</string>
+    <string name="flight_rules_mvfr">MVFR</string>
+    <string name="flight_rules_ifr">IFR</string>
+    <string name="flight_rules_lifr">LIFR</string>
+    <string name="route_face_description_weather">%1$s weather %2$s</string>
 </resources>

@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.flightplanner.android.application)
     alias(libs.plugins.flightplanner.android.hilt)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.roborazzi)
 }
 
 android {
@@ -115,6 +116,12 @@ androidComponents {
     }
 }
 
+roborazzi {
+    outputDir.set(layout.projectDirectory.dir("src/test/goldens"))
+}
+
+tasks.named("check") { dependsOn("verifyRoborazziDebug") }
+
 dependencies {
     implementation(projects.core.model)
     implementation(projects.core.routing)
@@ -128,6 +135,8 @@ dependencies {
     // reason it is a module of its own: this is the phone's map without
     // `:core:designsystem` and the phone's alpha-pinned material3 behind it.
     implementation(projects.core.mapscene)
+    // NOAA METAR client, free of UI and Material.
+    implementation(projects.core.network)
 
     val composeBom = platform(libs.compose.bom)
     implementation(composeBom)
@@ -145,6 +154,9 @@ dependencies {
 
     implementation(libs.wear.compose.material3)
     implementation(libs.wear.compose.foundation)
+    implementation(libs.wear.tiles)
+    implementation(libs.wear.protolayout)
+    implementation(libs.wear.protolayout.material3)
     implementation(libs.wear.tooling.preview)
     implementation(libs.wear.remote.interactions)
     implementation(libs.play.services.wearable)
@@ -163,4 +175,7 @@ dependencies {
     testImplementation(libs.kotest.assertions.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

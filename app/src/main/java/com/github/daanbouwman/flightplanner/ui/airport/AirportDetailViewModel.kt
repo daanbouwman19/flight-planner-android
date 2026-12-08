@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
+import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.model.Runway
@@ -16,16 +17,18 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** One airport's worth of the full-screen detail: itself, its runways, and its weather. */
+/** One airport's worth of the full-screen detail: itself, its runways, visit count, and weather. */
 data class AirportDetailUiState(
     val airport: Airport? = null,
     val runways: List<Runway> = emptyList(),
     /** Null means not yet resolved — not necessarily unavailable. */
     val metar: Metar? = null,
+    val visitCount: Int = 0,
     val loading: Boolean = true,
 )
 
@@ -33,18 +36,15 @@ data class AirportDetailUiState(
  * Holds the state of the Airport detail screen (E2).
  *
  * Reads the id from the navigation arguments, like
- * [com.github.daanbouwman.flightplanner.ui.fleet.FleetDetailViewModel]. Unlike
- * that one, airport display data has no `Flow` to observe — it is static
- * dataset content, not something the user's own actions rewrite — so this
- * loads once in [init] rather than collecting a repository flow. Two
- * repository calls is not enough to warrant a separate loader class the way
- * [com.github.daanbouwman.flightplanner.ui.detail.RouteDetailLoader] exists
- * for a multi-step arc/bearing computation this screen doesn't have.
+ * [com.github.daanbouwman.flightplanner.ui.fleet.FleetDetailViewModel]. Reads the
+ * static airport/runway dataset once in [init], observes the user's visit count from
+ * [LogbookRepository] concurrently, and finishes with the network-bound weather read.
  */
 @HiltViewModel
 class AirportDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val airportRepository: AirportRepository,
+    private val logbookRepository: LogbookRepository,
     private val weatherRepository: WeatherRepository,
 ) : ViewModel() {
 
@@ -69,6 +69,13 @@ class AirportDetailViewModel @Inject constructor(
             // URL, which throws `IllegalArgumentException` rather than `IOException`
             // on a malformed one. An airport with no weather is a legible screen.
             if (airport != null) {
+                launch {
+                    logbookRepository.observeVisitCount(airport.icao)
+                        .catch { failure ->
+                            Log.w(TAG, "Observing visit count for ${airport.icao} failed", failure)
+                        }
+                        .collect { visits -> _state.update { it.copy(visitCount = visits) } }
+                }
                 val metar = runCatchingCancellable { weatherRepository.fetch(listOf(airport.icao)) }
                     .onFailure { Log.w(TAG, "Fetching weather for ${airport.icao} failed", it) }
                     .getOrNull()

@@ -196,7 +196,11 @@ data class PlanUiState(
 sealed interface PlanEvent {
 
     /** A route was logged. Carries what the undo action needs to describe itself. */
-    data class FlightLogged(val departureIcao: String, val destinationIcao: String) : PlanEvent
+    data class FlightLogged(
+        val departureIcao: String,
+        val destinationIcao: String,
+        val recordId: Long,
+    ) : PlanEvent
 
     /**
      * Logging a route failed, and the row has been put back.

@@ -6,9 +6,11 @@ import com.github.daanbouwman.flightplanner.core.database.airport.AirportNameInd
 import com.github.daanbouwman.flightplanner.core.database.airport.NameIndexState
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.FleetRepository
+import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.AirportSizeClass
+import com.github.daanbouwman.flightplanner.model.FlightRecord
 import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.model.Runway
@@ -155,6 +157,19 @@ private class PaneFleetRepository(private val fleet: List<AircraftSpec>) : Fleet
     override suspend fun seedIfEmpty(): Int = 0
 }
 
+private object EmptyPaneLogbook : LogbookRepository {
+    override fun observeAll(): Flow<List<FlightRecord>> = flowOf(emptyList())
+    override fun observeCount(): Flow<Int> = flowOf(0)
+    override fun observeVisitedAirportCounts(): Flow<Map<String, Int>> = flowOf(emptyMap())
+    override fun observeVisitCount(icao: String): Flow<Int> = flowOf(0)
+    override suspend fun all(): List<FlightRecord> = emptyList()
+    override suspend fun page(limit: Int, offset: Int): List<FlightRecord> = emptyList()
+    override suspend fun add(record: FlightRecord): Long = 0L
+    override suspend fun delete(record: FlightRecord) = Unit
+    override suspend fun arrivalsForAircraft(aircraftId: Int): Set<String> = emptySet()
+    override suspend fun clear() = Unit
+}
+
 private object NoWeather : WeatherRepository {
     override suspend fun fetch(stations: List<String>): Map<String, Metar> = emptyMap()
 }
@@ -195,11 +210,13 @@ class RouteDetailPaneViewModelTest {
         gates: Map<String, CompletableDeferred<Unit>> = emptyMap(),
         airports: AirportRepository = GatedAirportRepository(listOf(eham, kjfk, egll), gates),
         weather: WeatherRepository = NoWeather,
+        logbook: LogbookRepository = EmptyPaneLogbook,
         remembered: MutableList<Destination.RouteDetail> = mutableListOf(),
     ) = RouteDetailPaneViewModel(
         loader = RouteDetailLoader(
             airportRepository = airports,
             fleetRepository = PaneFleetRepository(listOf(boeing)),
+            logbookRepository = logbook,
             worldOutlineLoader = { WorldOutline.Empty },
             weatherRepository = weather,
         ),
@@ -367,4 +384,73 @@ class RouteDetailPaneViewModelTest {
         advanceUntilIdle()
         model.state.value.shouldNotBeNull().detail.departure shouldBe eham
     }
+
+    @Test
+    fun `visit counts stay current after logbook edits and survive late runway and weather loads`() =
+        runTest(dispatcher) {
+            val visits = MutableStateFlow(mapOf("EHAM" to 2, "KJFK" to 1))
+            val runwayGate = CompletableDeferred<Unit>()
+            val weatherGate = CompletableDeferred<Unit>()
+            val reactiveLogbook = object : LogbookRepository by EmptyPaneLogbook {
+                override fun observeVisitCount(icao: String): Flow<Int> =
+                    kotlinx.coroutines.flow.flow {
+                        visits.collect { emit(it[icao] ?: 0) }
+                    }
+            }
+            val model = viewModel(
+                airports = GatedAirportRepository(
+                    airports = listOf(eham, kjfk, egll),
+                    runwayGate = runwayGate,
+                ),
+                weather = GatedWeatherRepository(
+                    reports = mapOf("EHAM" to metar("EHAM")),
+                    gate = weatherGate,
+                ),
+                logbook = reactiveLogbook,
+            )
+
+            model.select(toKennedy)
+            advanceUntilIdle()
+            model.state.value.shouldNotBeNull().detail.departureVisits shouldBe 2
+            model.state.value.shouldNotBeNull().detail.destinationVisits shouldBe 1
+
+            // Delete another EHAM flight while runways & weather are still in flight.
+            visits.value = mapOf("EHAM" to 1, "KJFK" to 3)
+            advanceUntilIdle()
+            model.state.value.shouldNotBeNull().detail.departureVisits shouldBe 1
+            model.state.value.shouldNotBeNull().detail.destinationVisits shouldBe 3
+
+            // Completing runways and weather must not overwrite the updated counts.
+            runwayGate.complete(Unit)
+            weatherGate.complete(Unit)
+            advanceUntilIdle()
+            val settled = model.state.value.shouldNotBeNull().detail
+            settled.departureVisits shouldBe 1
+            settled.destinationVisits shouldBe 3
+            settled.departureMetar.shouldNotBeNull()
+        }
+
+    @Test
+    fun `a failing visit-count observation does not crash or block runway and weather loads`() =
+        runTest(dispatcher) {
+            val failingLogbook = object : LogbookRepository by EmptyPaneLogbook {
+                override fun observeVisitCount(icao: String): Flow<Int> =
+                    kotlinx.coroutines.flow.flow {
+                        throw IOException("database locked")
+                    }
+            }
+            val model = viewModel(
+                weather = GatedWeatherRepository(reports = mapOf("EHAM" to metar("EHAM"))),
+                logbook = failingLogbook,
+            )
+
+            model.select(toKennedy)
+            advanceUntilIdle()
+
+            val settled = model.state.value.shouldNotBeNull().detail
+            settled.departure shouldBe eham
+            settled.destination shouldBe kjfk
+            settled.departureVisits shouldBe 0
+            settled.departureMetar.shouldNotBeNull()
+        }
 }

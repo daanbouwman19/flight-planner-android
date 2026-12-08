@@ -4,9 +4,11 @@ import com.github.daanbouwman.flightplanner.core.database.airport.AirportNameInd
 import com.github.daanbouwman.flightplanner.core.database.airport.NameIndexState
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.FleetRepository
+import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
 import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.model.AirportSizeClass
+import com.github.daanbouwman.flightplanner.model.FlightRecord
 import com.github.daanbouwman.flightplanner.model.FlightRules
 import com.github.daanbouwman.flightplanner.model.Metar
 import com.github.daanbouwman.flightplanner.model.Runway
@@ -25,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import java.time.LocalDate
@@ -126,6 +129,24 @@ private class FakeFleetRepository(private val fleet: List<AircraftSpec>) : Fleet
     override suspend fun seedIfEmpty(): Int = 0
 }
 
+private class FakeLogbookRepository(
+    private val visits: Map<String, Int> = emptyMap(),
+    private val failure: Throwable? = null,
+) : LogbookRepository {
+    override fun observeAll(): Flow<List<FlightRecord>> = flowOf(emptyList())
+    override fun observeCount(): Flow<Int> = flowOf(0)
+    override fun observeVisitedAirportCounts(): Flow<Map<String, Int>> =
+        flow { failure?.let { throw it }; emit(visits) }
+    override fun observeVisitCount(icao: String): Flow<Int> =
+        flow { failure?.let { throw it }; emit(visits[icao] ?: 0) }
+    override suspend fun all(): List<FlightRecord> = emptyList()
+    override suspend fun page(limit: Int, offset: Int): List<FlightRecord> = emptyList()
+    override suspend fun add(record: FlightRecord): Long = 0L
+    override suspend fun delete(record: FlightRecord) = Unit
+    override suspend fun arrivalsForAircraft(aircraftId: Int): Set<String> = emptySet()
+    override suspend fun clear() = Unit
+}
+
 /** Returns a fixed [Metar] for whichever stations [known] names, nothing for the rest. */
 private class FakeWeatherRepository(private val known: Map<String, Metar> = emptyMap()) : WeatherRepository {
     var fetchCalls = 0
@@ -153,12 +174,14 @@ class RouteDetailLoaderTest {
         runways: Map<Int, List<Runway>> = emptyMap(),
         weather: FakeWeatherRepository = FakeWeatherRepository(),
         repository: FakeAirportRepository = FakeAirportRepository(airports, runways),
+        logbookRepository: LogbookRepository = FakeLogbookRepository(),
     ) = Triple(
         repository,
         weather,
         RouteDetailLoader(
             airportRepository = repository,
             fleetRepository = FakeFleetRepository(listOf(boeing)),
+            logbookRepository = logbookRepository,
             worldOutlineLoader = { WorldOutline.Empty },
             weatherRepository = weather,
         ),
@@ -253,6 +276,7 @@ class RouteDetailLoaderTest {
         val brokenLoader = RouteDetailLoader(
             airportRepository = broken,
             fleetRepository = FakeFleetRepository(listOf(boeing)),
+            logbookRepository = FakeLogbookRepository(),
             worldOutlineLoader = { WorldOutline.Empty },
             weatherRepository = FakeWeatherRepository(),
         )
@@ -307,5 +331,32 @@ class RouteDetailLoaderTest {
 
         state.departureMetar?.station shouldBe "EHAM"
         state.destinationMetar.shouldBeNull()
+    }
+
+    @Test
+    fun `load resolves departure and destination visit counts`() = runTest {
+        val (_, _, loader) = loader(
+            logbookRepository = FakeLogbookRepository(visits = mapOf("EHAM" to 4, "KJFK" to 1)),
+        )
+
+        val state = loader.load(route)
+
+        state.departureVisits shouldBe 4
+        state.destinationVisits shouldBe 1
+    }
+
+    @Test
+    fun `a throwing logbook visit query degrades to zero counts`() = runTest {
+        val (_, _, loader) = loader(
+            logbookRepository = FakeLogbookRepository(failure = IllegalStateException("log table locked")),
+        )
+
+        val state = loader.load(route)
+
+        state.departure shouldBe eham
+        state.destination shouldBe kjfk
+        state.departureVisits shouldBe 0
+        state.destinationVisits shouldBe 0
+        state.loading shouldBe false
     }
 }

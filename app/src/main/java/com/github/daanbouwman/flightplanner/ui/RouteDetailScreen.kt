@@ -54,6 +54,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.components.DeviceP
 import com.github.daanbouwman.flightplanner.core.designsystem.components.LightDarkPreview
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.SystemBarsOverMedia
+import com.github.daanbouwman.flightplanner.model.AircraftSpec
 import com.github.daanbouwman.flightplanner.model.Airport
 import com.github.daanbouwman.flightplanner.navigation.Destination
 import com.github.daanbouwman.flightplanner.feature.globe.ui.ControlSize
@@ -132,8 +133,11 @@ fun RouteDetailScreen(
      * list there is nothing to remove and nothing to offer an undo on, so the
      * action says so instead of logging a flight the user cannot retract.
      */
-    onMarkFlown: () -> Boolean = { false },
+    onMarkFlown: suspend () -> Boolean = { false },
+    onFlownConfirmed: () -> Unit = onBack,
     onOpenAirport: (Airport) -> Unit = {},
+    onFlyNextLeg: ((Airport, AircraftSpec?) -> Unit)? = null,
+    onFlyReturnLeg: (() -> Unit)? = null,
     /**
      * Opens the globe with the window to itself.
      *
@@ -388,7 +392,7 @@ fun RouteDetailScreen(
                 route = route,
                 state = state,
                 onMarkFlown = onMarkFlown,
-                onFlownConfirmed = onBack,
+                onFlownConfirmed = onFlownConfirmed,
                 snackbarHostState = snackbarHostState,
                 onOpenAirport = onOpenAirport,
                 modifier = Modifier
@@ -400,6 +404,8 @@ fun RouteDetailScreen(
                 // which is the content asking for the flat hero it has always
                 // drawn.
                 hero = if (showGlobe) EmptyHero else null,
+                onFlyNextLeg = onFlyNextLeg,
+                onFlyReturnLeg = onFlyReturnLeg,
             )
         }
     }
