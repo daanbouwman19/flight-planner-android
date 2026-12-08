@@ -1034,16 +1034,45 @@ class PlanViewModelTest {
             logbook.records.single().arrivalIcao shouldBe "EGLL"
             logbook.records.single().distanceNm shouldBe expectedDistanceNm
             fleet.byId(1)!!.flown shouldBe true
-            events.last() shouldBe PlanEvent.FlightLogged("KJFK", "EGLL")
+            val loggedRecordId = logbook.records.single().id
+            events.last() shouldBe PlanEvent.FlightLogged("KJFK", "EGLL", loggedRecordId)
             model.uiState.value.routes shouldHaveSize batchSizeBefore
 
-            model.undoMarkFlown()
+            model.undoMarkFlown(loggedRecordId)
             advanceUntilIdle()
 
             logbook.records shouldHaveSize 0
             fleet.byId(1)!!.flown shouldBe false
             model.uiState.value.routes shouldHaveSize batchSizeBefore
             collector.cancel()
+        }
+    }
+
+    @Test
+    fun `undoMarkFlown ignores stale recordId after a newer flight has been logged`() {
+        val logbook = FakeLogbookRepository()
+        val fleet = FakeFleetRepository(listOf(spec(1, "B738", 3000)))
+        planTest(
+            fleet = listOf(spec(1, "B738", 3000)),
+            fleetRepository = fleet,
+            logbook = logbook,
+        ) { model ->
+            val first = model.uiState.value.routes[0]
+            val second = model.uiState.value.routes[1]
+            model.markFlown(first)
+            advanceUntilIdle()
+            val firstRecordId = logbook.records.single().id
+
+            model.markFlown(second)
+            advanceUntilIdle()
+            logbook.records shouldHaveSize 2
+
+            // Tapping Undo on the first flight's snackbar must not reverse the second flight.
+            model.undoMarkFlown(firstRecordId)
+            advanceUntilIdle()
+            logbook.records shouldHaveSize 2
+            fleet.byId(1)!!.flown shouldBe true
+            (second in model.uiState.value.routes) shouldBe false
         }
     }
 

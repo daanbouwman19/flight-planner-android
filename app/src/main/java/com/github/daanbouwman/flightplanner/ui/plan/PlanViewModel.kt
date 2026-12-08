@@ -739,7 +739,7 @@ class PlanViewModel @Inject constructor(
         }
 
         undoLog = logged
-        _events.trySend(PlanEvent.FlightLogged(departureIcao, destinationIcao))
+        _events.trySend(PlanEvent.FlightLogged(departureIcao, destinationIcao, logged.recordId))
         true
     }
 
@@ -765,12 +765,14 @@ class PlanViewModel @Inject constructor(
      * Reverses the last [markFlown] or [markFlownRoute].
      *
      * Serialized with [persistFlown] via [flightLogMutex] so an undo never reverses
-     * an earlier entry while a newer mark is still committing. Both the undo slot
-     * clearing and the card restoration happen only after the paired database
-     * reversal commits, so a failed undo cannot re-expose the card for duplicate
-     * logging while keeping the undo retryable.
+     * an earlier entry while a newer mark is still committing. When [recordId] is
+     * supplied (from [PlanEvent.FlightLogged]), the undo is skipped if a newer
+     * flight has already replaced [undoLog] while waiting for the lock. Both the
+     * undo slot clearing and the card restoration happen only after the paired
+     * database reversal commits, so a failed undo cannot re-expose the card for
+     * duplicate logging while keeping the undo retryable.
      */
-    fun undoMarkFlown() {
+    fun undoMarkFlown(recordId: Long? = null) {
         if (undoInFlight) return
         undoInFlight = true
 
@@ -778,6 +780,7 @@ class PlanViewModel @Inject constructor(
             try {
                 flightLogMutex.withLock {
                     val log = undoLog ?: return@withLock
+                    if (recordId != null && log.recordId != recordId) return@withLock
                     runCatchingCancellable {
                         userTransactionRunner.inTransaction {
                             logbookRepository.delete(
