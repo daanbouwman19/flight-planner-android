@@ -95,7 +95,7 @@ coroutines = "1.11.0"
 serialization = "1.13.0"
 # --- network / images ---
 okhttp = "5.5.1"
-coil = "3.6.3"
+coil = "3.7.0"
 # --- rendering ---
 filament = "1.81.1"
 # graphics-shapes is the library `MaterialShapes` is built on. That catalogue is
