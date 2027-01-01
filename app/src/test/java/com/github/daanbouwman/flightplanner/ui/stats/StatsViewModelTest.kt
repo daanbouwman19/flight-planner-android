@@ -229,9 +229,10 @@ class StatsViewModelTest {
 
     @Test
     fun timeframeAndMetricToggles_updateUiState() = testScope.runTest {
+        val today = LocalDate.now()
         val records = listOf(
-            FlightRecord(1, "EHAM", "EGLL", 1, "2026-08-01", 200),
-            FlightRecord(2, "EGLL", "KJFK", 1, "2024-01-01", 3000),
+            FlightRecord(1, "EHAM", "EGLL", 1, today.toString(), 200),
+            FlightRecord(2, "EGLL", "KJFK", 1, today.minusYears(2).toString(), 3000),
         )
         val logbook = FakeLogbookRepository(records)
         val fleet = FakeFleetRepository(listOf(spec(1)))
