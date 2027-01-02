@@ -1309,4 +1309,25 @@ class PlanViewModelTest {
             expectedIcaos.all { it in model.uiState.value.weatherByStation } shouldBe true
         }
     }
+
+    @Test
+    fun `replacing a visible row resolves weather for its new destination without a range change`() {
+        val weather = FakeWeatherRepository()
+        planTest(weatherRepository = weather) { model ->
+            val original = model.uiState.value.routes.first()
+            model.onVisibleRangeChanged(firstRouteIndex = 0, lastRouteIndex = 0)
+            advanceTimeBy(VISIBLE_DEBOUNCE_MILLIS + 1L)
+            advanceUntilIdle()
+
+            weather.requests shouldHaveSize 1
+
+            model.replace(original)
+            advanceTimeBy(VISIBLE_DEBOUNCE_MILLIS + 1L)
+            advanceUntilIdle()
+
+            val replaced = model.uiState.value.routes.first()
+            replaced.destination.icao shouldNotBe original.destination.icao
+            (replaced.destination.icao in model.uiState.value.weatherByStation) shouldBe true
+        }
+    }
 }

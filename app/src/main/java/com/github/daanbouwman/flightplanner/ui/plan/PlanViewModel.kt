@@ -433,9 +433,14 @@ class PlanViewModel @Inject constructor(
             // screenful's.
             merge(
                 visibleIcaos.debounce(VISIBLE_ICAO_DEBOUNCE_MILLIS).distinctUntilChanged(),
-                visibleRange
+                combine(
+                    visibleRange,
+                    listState.map { it.listGeneration to it.routes }.distinctUntilChanged(),
+                ) { visible, (generation, routes) ->
+                    Triple(visible, generation, routes)
+                }
                     .debounce(VISIBLE_ICAO_DEBOUNCE_MILLIS)
-                    .map(::icaosForRange)
+                    .map { (visible, generation, routes) -> icaosForRange(visible, generation, routes) }
                     .distinctUntilChanged(),
                 // Whatever is visible *now*, not what was visible when the chunk
                 // failed: the user may have scrolled on, and the stations they
@@ -634,17 +639,19 @@ class PlanViewModel @Inject constructor(
         }
     }
 
-    private fun icaosForRange(visible: VisibleRouteRange): Set<String> {
+    private fun icaosForRange(
+        visible: VisibleRouteRange,
+        generation: Long,
+        routes: List<RouteRow>,
+    ): Set<String> {
         val range = visible.range
-        if (range.isEmpty()) return emptySet()
-        val snapshot = listState.value
-        if (snapshot.listGeneration != visible.generation || snapshot.routes.isEmpty()) return emptySet()
+        if (range.isEmpty() || generation != visible.generation || routes.isEmpty()) return emptySet()
         val start = range.first.coerceAtLeast(0)
-        val end = range.last.coerceAtMost(snapshot.routes.lastIndex)
+        val end = range.last.coerceAtMost(routes.lastIndex)
         if (end < start) return emptySet()
         val result = LinkedHashSet<String>((end - start + 1) * 2)
         for (i in start..end) {
-            val row = snapshot.routes[i]
+            val row = routes[i]
             result += row.departure.icao
             result += row.destination.icao
         }
@@ -652,7 +659,8 @@ class PlanViewModel @Inject constructor(
     }
 
     private fun currentVisibleIcaos(): Set<String> {
-        val fromRange = icaosForRange(visibleRange.value)
+        val snapshot = listState.value
+        val fromRange = icaosForRange(visibleRange.value, snapshot.listGeneration, snapshot.routes)
         return fromRange.ifEmpty { visibleIcaos.value }
     }
 

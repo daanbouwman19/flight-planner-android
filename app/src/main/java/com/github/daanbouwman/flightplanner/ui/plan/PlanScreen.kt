@@ -380,6 +380,7 @@ private fun PlanScaffoldBody(
     PlanScrollObserver(
         listState = listState,
         routeCount = state.routes.size,
+        listGeneration = state.listGeneration,
         onLoadMore = viewModel::loadMore,
         onVisibleRangeChanged = viewModel::onVisibleRangeChanged,
     )
@@ -1093,10 +1094,14 @@ private fun SwipeableRoute(
     //
     // `rememberSwipeToDismissBoxState` is saveable and the list keys items by
     // route id, so re-inserting a row restores the state it had when it left:
-    // `StartToEnd`, which draws the card shoved off to one side. Guarding the
-    // effect behind `currentValue != Settled` avoids launching a coroutine for
-    // every ordinary card scrolling past.
-    if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+    // `StartToEnd`, which draws the card shoved off to one side. Read once on
+    // composition entry so a restored row resets immediately without resetting
+    // a live EndToStart dismissal while `replace()` is building its successor,
+    // and without launching a coroutine for ordinary Settled cards scrolling past.
+    val restoredDismissed = remember(dismissState) {
+        dismissState.currentValue != SwipeToDismissBoxValue.Settled
+    }
+    if (restoredDismissed) {
         LaunchedEffect(dismissState) {
             runCatching { dismissState.reset() }
         }
@@ -1202,26 +1207,31 @@ private data class VisibleItemsWindow(
     val first: Int,
     val last: Int,
     val routeCount: Int,
+    val listGeneration: Long,
 )
 
 /**
  * Single lightweight scroll observer driving infinite scroll, background map
  * scene prefetching, and debounced visible-station weather fetches.
  *
- * Keyed on [listState] alone — with [routeCount] read through
- * `rememberUpdatedState` — so appending a batch never cancels and restarts the
- * effect. Reading only the first and last visible indices avoids per-pixel
- * collection allocations during a 120 Hz fling; `distinctUntilChanged` drops
- * every frame whose visible card indices did not change.
+ * Keyed on [listState] alone — with [routeCount] and [listGeneration] read
+ * through `rememberUpdatedState` — so appending a batch never cancels and
+ * restarts the effect, while a fast regeneration with the same item count still
+ * reports a fresh range for the new list. Reading only the first and last
+ * visible indices avoids per-pixel collection allocations during a 120 Hz
+ * fling; `distinctUntilChanged` drops every frame whose visible card indices
+ * did not change.
  */
 @Composable
 private fun PlanScrollObserver(
     listState: LazyListState,
     routeCount: Int,
+    listGeneration: Long,
     onLoadMore: () -> Unit,
     onVisibleRangeChanged: (firstRouteIndex: Int, lastRouteIndex: Int) -> Unit,
 ) {
     val routeCountState = rememberUpdatedState(routeCount)
+    val listGenerationState = rememberUpdatedState(listGeneration)
     val onLoadMoreState = rememberUpdatedState(onLoadMore)
     val onVisibleRangeState = rememberUpdatedState(onVisibleRangeChanged)
 
@@ -1232,6 +1242,7 @@ private fun PlanScrollObserver(
                 first = visible.firstOrNull()?.index ?: -1,
                 last = visible.lastOrNull()?.index ?: -1,
                 routeCount = routeCountState.value,
+                listGeneration = listGenerationState.value,
             )
         }
             .distinctUntilChanged()
