@@ -44,6 +44,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.components.Compact
 import com.github.daanbouwman.flightplanner.core.designsystem.components.FlightRulesBadge
 import com.github.daanbouwman.flightplanner.core.designsystem.components.LightDarkPreview
 import com.github.daanbouwman.flightplanner.core.designsystem.components.RouteMap
+import com.github.daanbouwman.flightplanner.core.designsystem.components.RouteMapCache
 import com.github.daanbouwman.flightplanner.core.designsystem.components.ValueChip
 import com.github.daanbouwman.flightplanner.core.designsystem.motion.FlightMotion
 import com.github.daanbouwman.flightplanner.core.designsystem.theme.FlightPlannerTheme
@@ -136,7 +137,11 @@ fun RouteCard(
     modifier: Modifier = Modifier,
     departureMetar: Metar? = null,
     destinationMetar: Metar? = null,
+    sceneCache: RouteMapCache? = null,
 ) {
+    val departureRunwayText = lengthText(row.departureRunwayFt)
+    val destinationRunwayText = lengthText(row.destinationRunwayFt)
+
     // One description for the whole card. Left to itself the card announces
     // eleven separate nodes — two codes, two names, two "N/A" chips and three
     // labelled figures — which is technically complete and unusable. One
@@ -146,7 +151,13 @@ fun RouteCard(
     // therefore say everything the children print: the airframe's category,
     // the longest runway at each end (and the shortfall when the airframe
     // cannot use it) and the flight category once weather has resolved.
-    val description = routeCardDescription(row, departureMetar, destinationMetar)
+    val description = routeCardDescription(
+        row = row,
+        departureRunwayText = departureRunwayText,
+        destinationRunwayText = destinationRunwayText,
+        departureMetar = departureMetar,
+        destinationMetar = destinationMetar,
+    )
 
     // The two actions exist as swipes, and a swipe is not an action a screen
     // reader can perform. Declared here they become entries in TalkBack's actions
@@ -250,6 +261,8 @@ fun RouteCard(
                 // The airframe flies the leg in place of the arrowhead, where the
                 // leg is long enough to carry it; see RouteMap.
                 aircraft = row.shape,
+                sceneCache = sceneCache,
+                sceneKey = row.id,
             )
             Column(
                 modifier = Modifier
@@ -263,6 +276,8 @@ fun RouteCard(
                 Box(modifier = Modifier.weight(1f))
                 AirportLine(
                     row = row,
+                    departureRunwayText = departureRunwayText,
+                    destinationRunwayText = destinationRunwayText,
                     departureRules = departureMetar?.flightRules ?: FlightRules.UNKNOWN,
                     destinationRules = destinationMetar?.flightRules ?: FlightRules.UNKNOWN,
                 )
@@ -286,7 +301,13 @@ fun RouteCard(
  * the additions go after it and leave that phrase alone.
  */
 @Composable
-private fun routeCardDescription(row: RouteRow, departureMetar: Metar?, destinationMetar: Metar?): String {
+private fun routeCardDescription(
+    row: RouteRow,
+    departureRunwayText: String,
+    destinationRunwayText: String,
+    departureMetar: Metar?,
+    destinationMetar: Metar?,
+): String {
     val base = stringResource(
         R.string.plan_route_content_description,
         row.aircraft.displayName,
@@ -302,9 +323,9 @@ private fun routeCardDescription(row: RouteRow, departureMetar: Metar?, destinat
     val parts = buildList {
         add(base)
         add(row.aircraft.category)
-        add(stringResource(R.string.plan_route_runway_spoken, row.departure.icao, lengthText(row.departureRunwayFt)))
+        add(stringResource(R.string.plan_route_runway_spoken, row.departure.icao, departureRunwayText))
         if (row.departureRunwayTooShort) add(tooShort)
-        add(stringResource(R.string.plan_route_runway_spoken, row.destination.icao, lengthText(row.destinationRunwayFt)))
+        add(stringResource(R.string.plan_route_runway_spoken, row.destination.icao, destinationRunwayText))
         if (row.destinationRunwayTooShort) add(tooShort)
         spokenRules(row.departure.icao, departureMetar)?.let(::add)
         spokenRules(row.destination.icao, destinationMetar)?.let(::add)
@@ -371,7 +392,13 @@ private fun AircraftLine(row: RouteRow) {
  * *What Phase H found*, item 1 in `docs/UI-PLAN.md`.
  */
 @Composable
-private fun AirportLine(row: RouteRow, departureRules: FlightRules, destinationRules: FlightRules) {
+private fun AirportLine(
+    row: RouteRow,
+    departureRunwayText: String,
+    destinationRunwayText: String,
+    departureRules: FlightRules,
+    destinationRules: FlightRules,
+) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -381,7 +408,7 @@ private fun AirportLine(row: RouteRow, departureRules: FlightRules, destinationR
             AirportEnd(
                 icao = row.departure.icao,
                 rules = departureRules,
-                runwayFt = row.departureRunwayFt,
+                runwayText = departureRunwayText,
                 runwayTooShort = row.departureRunwayTooShort,
                 alignment = Alignment.Start,
                 textAlign = TextAlign.Start,
@@ -395,7 +422,7 @@ private fun AirportLine(row: RouteRow, departureRules: FlightRules, destinationR
             AirportEnd(
                 icao = row.destination.icao,
                 rules = destinationRules,
-                runwayFt = row.destinationRunwayFt,
+                runwayText = destinationRunwayText,
                 runwayTooShort = row.destinationRunwayTooShort,
                 alignment = Alignment.End,
                 textAlign = TextAlign.End,
@@ -414,7 +441,7 @@ private fun AirportLine(row: RouteRow, departureRules: FlightRules, destinationR
 private fun AirportEnd(
     icao: String,
     rules: FlightRules,
-    runwayFt: Int,
+    runwayText: String,
     runwayTooShort: Boolean,
     alignment: Alignment.Horizontal,
     textAlign: TextAlign,
@@ -424,7 +451,7 @@ private fun AirportEnd(
     val tooShortLabel = stringResource(R.string.plan_runway_short)
     // Join the number and its unit with a non-breaking space so a narrow column
     // at font scale 2.0 wraps after "RWY" instead of clipping "ft" off the end.
-    val formattedLength = lengthText(runwayFt).replace(' ', '\u00A0')
+    val formattedLength = runwayText.replace(' ', '\u00A0')
     Column(
         modifier = modifier,
         horizontalAlignment = alignment,

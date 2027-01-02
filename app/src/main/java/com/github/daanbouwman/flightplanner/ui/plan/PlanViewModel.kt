@@ -3,6 +3,8 @@ package com.github.daanbouwman.flightplanner.ui.plan
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.daanbouwman.flightplanner.core.designsystem.components.RouteMapCache
+import com.github.daanbouwman.flightplanner.core.designsystem.components.RouteMapCanvas
 import com.github.daanbouwman.flightplanner.core.database.repository.AirportRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.FleetRepository
 import com.github.daanbouwman.flightplanner.core.database.repository.LogbookRepository
@@ -37,6 +39,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,10 +53,12 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -159,6 +164,17 @@ class PlanViewModel @Inject constructor(
         val minDistanceNm: Int = 0,
     )
 
+    private data class RouteListState(
+        val routes: List<RouteRow> = emptyList(),
+        val status: PlanStatus = PlanStatus.Idle,
+        val listGeneration: Long = 0L,
+    )
+
+    private data class VisibleRouteRange(
+        val generation: Long = 0L,
+        val range: IntRange = IntRange.EMPTY,
+    )
+
     private val selection = MutableStateFlow(Selection())
 
     /**
@@ -175,22 +191,25 @@ class PlanViewModel @Inject constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
-    private val routes = MutableStateFlow<List<RouteRow>>(emptyList())
-    private val status = MutableStateFlow<PlanStatus>(PlanStatus.Idle)
+    /**
+     * The route list, its lifecycle status, and its generation counter held as
+     * one value so updates that move two of them at once — delivering the first
+     * batch, delivering an appended batch, or replacing the list — emit a single
+     * [PlanUiState] instead of recomposing the screen twice back-to-back.
+     */
+    private val listState = MutableStateFlow(RouteListState())
+
+    /** ICAOs currently on screen, kept for direct callers and tests. See [setVisibleIcaos]. */
+    private val visibleIcaos = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * Ticks every time [runSelection] throws the list away, so the screen can
-     * tell "a new list" from "the same list with more rows in it".
+     * Route index window currently on screen, fed by [PlanScreen]'s `LazyListState`.
      *
-     * Not [Selection.generation], which is a different question: that counts
-     * explicit refreshes and stays put across a mode, departure or airframe
-     * change, all of which replace the list just as thoroughly. The screen
-     * needs the union, and this is it.
+     * Reporting two integers instead of building a `Set<String>` on every scroll
+     * frame avoids per-frame allocations during a fast fling; ICAOs are resolved
+     * once the scroll settles past [VISIBLE_ICAO_DEBOUNCE_MILLIS].
      */
-    private val listGeneration = MutableStateFlow(0L)
-
-    /** ICAOs currently on screen, fed by [PlanScreen]'s `LazyListState`. See [setVisibleIcaos]. */
-    private val visibleIcaos = MutableStateFlow<Set<String>>(emptySet())
+    private val visibleRange = MutableStateFlow(VisibleRouteRange())
 
     /**
      * Resolved weather, additive across the session.
@@ -238,6 +257,36 @@ class PlanViewModel @Inject constructor(
 
     /** The one pending retry. A screenful of failed chunks schedules one, not one each. */
     private var weatherRetry: Job? = null
+
+    /**
+     * Prebuilt route-map scenes for the current list, owned here so cached maps
+     * survive navigating to RouteDetail and back — the same lifetime [enteredRows]
+     * has. Cleared when the list is replaced and when the ViewModel is cleared.
+     */
+    val sceneCache: RouteMapCache = RouteMapCache()
+
+    /**
+     * Bounded parallelism for background map-scene prefetching so rapid flings
+     * build upcoming 1:50m outlines off the UI thread without saturating every
+     * core against RenderThread.
+     */
+    private val prefetchDispatcher = defaultDispatcher.limitedParallelism(SCENE_PREFETCH_CONCURRENCY)
+
+    @Volatile
+    private var cardCanvas: RouteMapCanvas? = null
+
+    private var visibleFirstRouteIndex: Int = 0
+    private var visibleLastRouteIndex: Int = 0
+    private var scrollingUp: Boolean = false
+    private var prefetchJob: Job? = null
+
+    /**
+     * Tracks whether an append is currently running, independent of the visible
+     * [PlanStatus.Appending] indicator which is delayed by [APPEND_INDICATOR_DELAY_MILLIS]
+     * so fast appends never toggle a footer nobody can see.
+     */
+    @Volatile
+    private var appendInFlight: Boolean = false
 
     /**
      * Which rows have already played their entrance, by id.
@@ -315,32 +364,30 @@ class PlanViewModel @Inject constructor(
      * when the ViewModel is built, which keeps it off the startup path.
      */
     val worldOutline: StateFlow<WorldOutline> = flow { emit(worldOutlineLoader.load()) }
+        .onEach { outline -> if (outline.ringCount > 0) prefetchAroundVisible(outline) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), WorldOutline.Empty)
 
     val uiState: StateFlow<PlanUiState> =
         combine(
-            // Paired first because `combine` takes five typed flows and this is
-            // the sixth; the selection and the list generation change together
-            // anyway, since every selection change starts a new list.
-            combine(selection, listGeneration) { selected, generation -> selected to generation },
-            routes,
-            status,
+            selection,
+            listState,
             notFlownCount,
             weatherByStation,
-        ) { (selected, generation), rows, phase, notFlown, weather ->
+        ) { selected, list, notFlown, weather ->
             PlanUiState(
                 mode = selected.mode,
                 lockedDeparture = selected.lockedDeparture,
                 selectedAircraft = selected.selectedAircraft,
                 notFlownCount = notFlown,
-                routes = rows,
-                status = phase,
+                routes = list.routes,
+                status = list.status,
                 weatherByStation = weather,
-                listGeneration = generation,
+                listGeneration = list.listGeneration,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), PlanUiState())
 
     init {
+        sceneCache.onCanvasChanged = ::onCardCanvasObserved
         viewModelScope.launch {
             // Combined with the selection, rather than read at the point of
             // generation, so toggling any routing filter while Plan is open
@@ -386,10 +433,19 @@ class PlanViewModel @Inject constructor(
             // screenful's.
             merge(
                 visibleIcaos.debounce(VISIBLE_ICAO_DEBOUNCE_MILLIS).distinctUntilChanged(),
+                combine(
+                    visibleRange,
+                    listState.map { it.listGeneration to it.routes }.distinctUntilChanged(),
+                ) { visible, (generation, routes) ->
+                    Triple(visible, generation, routes)
+                }
+                    .debounce(VISIBLE_ICAO_DEBOUNCE_MILLIS)
+                    .map { (visible, generation, routes) -> icaosForRange(visible, generation, routes) }
+                    .distinctUntilChanged(),
                 // Whatever is visible *now*, not what was visible when the chunk
                 // failed: the user may have scrolled on, and the stations they
                 // left behind will be asked about again if they come back.
-                weatherRetries.map { visibleIcaos.value },
+                weatherRetries.map { currentVisibleIcaos() },
             ).collectLatest { icaos ->
                     if (icaos.isEmpty()) return@collectLatest
                     // Only what has not been asked about lately.
@@ -449,6 +505,12 @@ class PlanViewModel @Inject constructor(
         generate()
     }
 
+    override fun onCleared() {
+        sceneCache.onCanvasChanged = null
+        sceneCache.clear()
+        super.onCleared()
+    }
+
     // ---------------------------------------------------------------- intents
 
     fun setMode(mode: PlanMode) {
@@ -494,9 +556,112 @@ class PlanViewModel @Inject constructor(
         }
     }
 
-    /** The ICAOs currently visible in the list, from [PlanScreen]'s `LazyListState`. */
+    /** The ICAOs currently visible in the list, kept for direct callers and tests. */
     fun setVisibleIcaos(icaos: Set<String>) {
         visibleIcaos.value = icaos
+    }
+
+    /**
+     * Reports the inclusive route-index window currently on screen, from
+     * [PlanScreen]'s `LazyListState`.
+     *
+     * Drives two things without per-pixel allocations:
+     * 1. Background prefetching of upcoming 1:50m [RouteMapScene]s in
+     *    [sceneCache] along the direction of travel.
+     * 2. Debounced METAR lookups once scrolling settles past
+     *    [VISIBLE_ICAO_DEBOUNCE_MILLIS].
+     */
+    fun onVisibleRangeChanged(firstRouteIndex: Int, lastRouteIndex: Int) {
+        val current = listState.value
+        if (firstRouteIndex < 0 || lastRouteIndex < firstRouteIndex || current.routes.isEmpty()) {
+            visibleRange.value = VisibleRouteRange(current.listGeneration, IntRange.EMPTY)
+            return
+        }
+        scrollingUp = firstRouteIndex < visibleFirstRouteIndex
+        visibleFirstRouteIndex = firstRouteIndex
+        visibleLastRouteIndex = lastRouteIndex
+        visibleRange.value = VisibleRouteRange(current.listGeneration, firstRouteIndex..lastRouteIndex)
+        prefetchAroundVisible()
+    }
+
+    private fun onCardCanvasObserved(canvas: RouteMapCanvas) {
+        if (!canvas.isValid) return
+        val current = cardCanvas
+        // Keep the canonical card height for a given (width, density, topInset)
+        // so an isolated taller card (for example a wrapped runway line at font
+        // scale 2.0) does not churn the prefetch geometry for every neighbour.
+        if (current != null &&
+            current.width == canvas.width &&
+            current.density == canvas.density &&
+            current.topInsetPx == canvas.topInsetPx &&
+            canvas.height >= current.height
+        ) {
+            return
+        }
+        cardCanvas = canvas
+        prefetchAroundVisible()
+    }
+
+    private fun prefetchAroundVisible(outline: WorldOutline = worldOutline.value) {
+        val canvas = cardCanvas ?: return
+        if (outline.ringCount == 0) return
+        val snapshot = listState.value.routes
+        if (snapshot.isEmpty()) return
+
+        val first = visibleFirstRouteIndex.coerceIn(0, snapshot.lastIndex)
+        val last = visibleLastRouteIndex.coerceIn(first, snapshot.lastIndex)
+        val aheadEnd = (last + SCENE_PREFETCH_AHEAD).coerceAtMost(snapshot.lastIndex)
+        val behindStart = (first - SCENE_PREFETCH_BEHIND).coerceAtLeast(0)
+
+        val targets = ArrayList<RouteRow>((aheadEnd - behindStart + 1).coerceAtLeast(0))
+        if (scrollingUp) {
+            for (i in (first - 1) downTo behindStart) targets += snapshot[i]
+            for (i in first..last) targets += snapshot[i]
+            for (i in (last + 1)..aheadEnd) targets += snapshot[i]
+        } else {
+            for (i in (last + 1)..aheadEnd) targets += snapshot[i]
+            for (i in first..last) targets += snapshot[i]
+            for (i in (first - 1) downTo behindStart) targets += snapshot[i]
+        }
+
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch(prefetchDispatcher) {
+            for (row in targets) {
+                ensureActive()
+                sceneCache.prefetch(
+                    key = row.id,
+                    arc = row.arc,
+                    outline = outline,
+                    aircraft = row.shape,
+                    canvas = canvas,
+                )
+            }
+        }
+    }
+
+    private fun icaosForRange(
+        visible: VisibleRouteRange,
+        generation: Long,
+        routes: List<RouteRow>,
+    ): Set<String> {
+        val range = visible.range
+        if (range.isEmpty() || generation != visible.generation || routes.isEmpty()) return emptySet()
+        val start = range.first.coerceAtLeast(0)
+        val end = range.last.coerceAtMost(routes.lastIndex)
+        if (end < start) return emptySet()
+        val result = LinkedHashSet<String>((end - start + 1) * 2)
+        for (i in start..end) {
+            val row = routes[i]
+            result += row.departure.icao
+            result += row.destination.icao
+        }
+        return result
+    }
+
+    private fun currentVisibleIcaos(): Set<String> {
+        val snapshot = listState.value
+        val fromRange = icaosForRange(visibleRange.value, snapshot.listGeneration, snapshot.routes)
+        return fromRange.ifEmpty { visibleIcaos.value }
     }
 
     /** Whether the row with this id has already played its entrance. See [enteredRows]. */
@@ -554,7 +719,7 @@ class PlanViewModel @Inject constructor(
         // instantly, for the life of the process. `retry()` swaps in a fresh
         // build; it is a no-op unless the current state is `Failed`, which is why
         // it is safe to call from the ordinary generate path as well.
-        if ((status.value as? PlanStatus.Failed)?.reason == PlanFailure.IndexUnavailable) {
+        if ((listState.value.status as? PlanStatus.Failed)?.reason == PlanFailure.IndexUnavailable) {
             indexProvider.retry()
         }
         selection.update { it.copy(generation = it.generation + 1) }
@@ -563,13 +728,14 @@ class PlanViewModel @Inject constructor(
     /**
      * Appends another batch beneath the current one.
      *
-     * Ignored while one is already in flight or before the first batch is ready —
-     * both are states other than `Ready`, which is what makes one comparison cover
-     * both.
+     * Ignored while one is already in flight or before the first batch is ready.
      */
     fun loadMore() {
-        if (status.value != PlanStatus.Ready) return
-        appendRequests.tryEmit(Unit)
+        if (appendInFlight || listState.value.status != PlanStatus.Ready) return
+        appendInFlight = true
+        if (!appendRequests.tryEmit(Unit)) {
+            appendInFlight = false
+        }
     }
 
     // ----------------------------------------------------------- swipe actions
@@ -588,13 +754,14 @@ class PlanViewModel @Inject constructor(
     }
 
     private suspend fun markFlownRow(row: RouteRow): Boolean {
-        val position = routes.value.indexOf(row)
+        val current = listState.value
+        val position = current.routes.indexOf(row)
         if (position < 0) return false
-        val generation = listGeneration.value
+        val generation = current.listGeneration
 
         // Removed first, so the card leaves under the finger rather than after
         // a database round trip.
-        routes.update { it - row }
+        listState.update { state -> state.copy(routes = state.routes - row) }
 
         return persistFlown(
             row = row,
@@ -617,7 +784,7 @@ class PlanViewModel @Inject constructor(
      */
     suspend fun markFlown(departureIcao: String, destinationIcao: String, aircraftId: Int): Boolean =
         viewModelScope.async {
-            val row = routes.value.firstOrNull {
+            val row = listState.value.routes.firstOrNull {
                 it.departure.icao == departureIcao &&
                     it.destination.icao == destinationIcao &&
                     it.aircraft.id == aircraftId
@@ -640,7 +807,8 @@ class PlanViewModel @Inject constructor(
         destinationIcao: String,
         aircraftId: Int,
     ): Boolean = viewModelScope.async {
-        val matchingRow = routes.value.firstOrNull {
+        val current = listState.value
+        val matchingRow = current.routes.firstOrNull {
             it.departure.icao == departureIcao &&
                 it.destination.icao == destinationIcao &&
                 it.aircraft.id == aircraftId
@@ -675,7 +843,7 @@ class PlanViewModel @Inject constructor(
             aircraftId = aircraft.id,
             distanceNm = trustedDistanceNm,
             position = -1,
-            generation = listGeneration.value,
+            generation = listState.value.listGeneration,
         )
     }.await()
 
@@ -746,17 +914,21 @@ class PlanViewModel @Inject constructor(
     /**
      * Puts a row back where it was, but only if it still belongs there.
      *
-     * Compares [listGeneration] rather than [Selection.generation] so replacing the
-     * batch via a routing filter (such as minimum distance) also invalidates old
-     * row ownership and never splices an ineligible route into the new list.
+     * Compares [RouteListState.listGeneration] rather than [Selection.generation]
+     * so replacing the batch via a routing filter (such as minimum distance) also
+     * invalidates old row ownership and never splices an ineligible route into
+     * the new list.
      */
     private fun restore(row: RouteRow, position: Int, generation: Long) {
-        if (listGeneration.value != generation) return
-        routes.update { current ->
-            if (row in current) {
+        listState.update { current ->
+            if (current.listGeneration != generation || row in current.routes) {
                 current
             } else {
-                current.toMutableList().apply { add(position.coerceIn(0, size), row) }
+                current.copy(
+                    routes = current.routes.toMutableList().apply {
+                        add(position.coerceIn(0, size), row)
+                    },
+                )
             }
         }
     }
@@ -859,7 +1031,7 @@ class PlanViewModel @Inject constructor(
      */
     fun replace(row: RouteRow) {
         viewModelScope.launch {
-            if (row !in routes.value) return@launch
+            if (row !in listState.value.routes) return@launch
 
             val current = batch
             val candidates = if (current == null) {
@@ -881,14 +1053,32 @@ class PlanViewModel @Inject constructor(
             val replacement = candidates.firstOrNull { it.destination.id != row.destination.id }
                 ?: candidates.firstOrNull()
 
-            routes.update { rows ->
-                val position = rows.indexOf(row)
+            // Prebuild the replacement card's map scene off the main thread before
+            // swapping it in so its slide-in starts on a ready path cache.
+            val canvas = cardCanvas
+            val outline = worldOutline.value
+            if (replacement != null && canvas != null && outline.ringCount > 0) {
+                withContext(prefetchDispatcher) {
+                    sceneCache.prefetch(
+                        key = replacement.id,
+                        arc = replacement.arc,
+                        outline = outline,
+                        aircraft = replacement.shape,
+                        canvas = canvas,
+                    )
+                }
+            }
+
+            listState.update { state ->
+                val position = state.routes.indexOf(row)
                 if (position < 0) {
-                    rows
+                    state
                 } else {
-                    rows.toMutableList().apply {
-                        if (replacement == null) removeAt(position) else set(position, replacement)
-                    }
+                    state.copy(
+                        routes = state.routes.toMutableList().apply {
+                            if (replacement == null) removeAt(position) else set(position, replacement)
+                        },
+                    )
                 }
             }
         }
@@ -898,25 +1088,37 @@ class PlanViewModel @Inject constructor(
 
     private suspend fun runSelection(selected: Selection, filters: RouteFilters) {
         batch = null
-        // Every path below empties the list, including the two early returns,
-        // so the tick is unconditional: whatever the screen was scrolled to
-        // belonged to a list that no longer exists.
-        listGeneration.update { it + 1 }
+        appendInFlight = false
+        prefetchJob?.cancel()
+        prefetchJob = null
+        sceneCache.clear()
+        visibleFirstRouteIndex = 0
+        visibleLastRouteIndex = 0
+        scrollingUp = false
         enteredRows.clear()
         listShownAtNanos = null
-        if (selected.generation == 0L) {
-            routes.value = emptyList()
-            status.value = PlanStatus.Idle
-            return
-        }
-        if (selected.mode == PlanMode.SelectedAircraft && selected.selectedAircraft == null) {
-            routes.value = emptyList()
-            status.value = PlanStatus.Idle
+
+        val nextGeneration = listState.value.listGeneration + 1
+        visibleRange.value = VisibleRouteRange(nextGeneration, IntRange.EMPTY)
+
+        if (selected.generation == 0L ||
+            (selected.mode == PlanMode.SelectedAircraft && selected.selectedAircraft == null)
+        ) {
+            listState.value = RouteListState(
+                routes = emptyList(),
+                status = PlanStatus.Idle,
+                listGeneration = nextGeneration,
+            )
             return
         }
 
-        routes.value = emptyList()
-        status.value = PlanStatus.Generating
+        // Every path above or here empties the list atomically with the
+        // generation tick so the screen receives one state instead of three.
+        listState.value = RouteListState(
+            routes = emptyList(),
+            status = PlanStatus.Generating,
+            listGeneration = nextGeneration,
+        )
 
         val prepared = prepare(selected, filters)
         if (prepared == null) return
@@ -926,27 +1128,61 @@ class PlanViewModel @Inject constructor(
             .onFailure { fail(it, PlanFailure.Unknown) }
             .getOrNull() ?: return
 
-        routes.value = first
-        status.value = PlanStatus.Ready
+        listState.update { current ->
+            current.copy(routes = first, status = PlanStatus.Ready)
+        }
+        prefetchAroundVisible()
 
         appendRequests.collect {
-            status.value = PlanStatus.Appending
-            val request = if (selected.mode == PlanMode.NotFlown) {
-                val freshFleet = runCatchingCancellable { fleetRepository.fleet() }
-                    .onFailure { Log.w(TAG, "Refreshing fleet for Not Flown append failed", it) }
-                    .getOrNull()
-                if (freshFleet != null) prepared.request.copy(fleet = freshFleet) else prepared.request
-            } else {
-                prepared.request
+            // Only flip to `Appending` if the append outlasts a few frames.
+            // A normal append completes in milliseconds while the user is still
+            // twenty rows above the end, so adding and immediately removing the
+            // footer spinner mid-fling only causes two extra LazyColumn relayouts.
+            try {
+                coroutineScope {
+                    val indicatorJob = launch {
+                        delay(APPEND_INDICATOR_DELAY_MILLIS)
+                        listState.update { current ->
+                            if (current.status == PlanStatus.Ready) {
+                                current.copy(status = PlanStatus.Appending)
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                    try {
+                        val request = if (selected.mode == PlanMode.NotFlown) {
+                            val freshFleet = withContext(defaultDispatcher) {
+                                runCatchingCancellable { fleetRepository.fleet() }
+                            }.onFailure { Log.w(TAG, "Refreshing fleet for Not Flown append failed", it) }
+                                .getOrNull()
+                            if (freshFleet != null) prepared.request.copy(fleet = freshFleet) else prepared.request
+                        } else {
+                            prepared.request
+                        }
+                        val more = runCatchingCancellable { buildRows(prepared, request) }
+                            .onFailure { Log.w(TAG, "Appending a batch failed; keeping what is shown", it) }
+                            .getOrNull()
+                            .orEmpty()
+                        indicatorJob.cancel()
+                        if (more.isNotEmpty()) {
+                            listState.update { current ->
+                                current.copy(
+                                    routes = current.routes + more,
+                                    status = PlanStatus.Ready,
+                                )
+                            }
+                            prefetchAroundVisible()
+                        } else if (listState.value.status == PlanStatus.Appending) {
+                            listState.update { it.copy(status = PlanStatus.Ready) }
+                        }
+                    } finally {
+                        indicatorJob.cancel()
+                    }
+                }
+            } finally {
+                appendInFlight = false
             }
-            val more = runCatchingCancellable { buildRows(prepared, request) }
-                .onFailure { Log.w(TAG, "Appending a batch failed; keeping what is shown", it) }
-                .getOrNull()
-                .orEmpty()
-            if (more.isNotEmpty()) {
-                routes.update { it + more }
-            }
-            status.value = PlanStatus.Ready
         }
     }
 
@@ -990,7 +1226,7 @@ class PlanViewModel @Inject constructor(
         // Still empty after seeding is a real failure — the seed asset is missing
         // or unreadable — and it keeps its own message rather than being retried.
         if (airframes.isEmpty()) {
-            status.value = PlanStatus.Failed(PlanFailure.FleetEmpty)
+            listState.update { it.copy(status = PlanStatus.Failed(PlanFailure.FleetEmpty)) }
             return null
         }
 
@@ -1020,20 +1256,19 @@ class PlanViewModel @Inject constructor(
     /**
      * Turns generated routes into rows the card can draw without further work.
      *
-     * The airport text is fetched by **id, in one query for the whole batch** —
-     * the in-memory index carries no names, and asking per route would be a
-     * hundred round trips for one screen. The slot-to-airport mapping is built
-     * from the ids the caller already holds rather than by looking each airport
-     * back up by its code, which would be a binary search per row to recover
-     * something never lost.
+     * The entire pipeline runs on [defaultDispatcher] so slot deduplication,
+     * airport row mapping, and arc sampling never hop back onto the main thread
+     * mid-fling. The airport text is fetched by **id, in one query for the whole
+     * batch** — the in-memory index carries no names, and asking per route would
+     * be a hundred round trips for one screen.
      */
     private suspend fun buildRows(
         current: Batch,
         request: RouteRequest,
         arrivedAsReplacement: Boolean = false,
-    ): List<RouteRow> {
+    ): List<RouteRow> = withContext(defaultDispatcher) {
         val generated = current.generator.generate(request)
-        if (generated.isEmpty()) return emptyList()
+        if (generated.isEmpty()) return@withContext emptyList()
 
         val slots = LinkedHashSet<Int>(generated.size * 2)
         for (route in generated) {
@@ -1049,9 +1284,7 @@ class PlanViewModel @Inject constructor(
             airportsById[ids[position]]?.let { bySlot[slot] = it }
         }
 
-        return withContext(defaultDispatcher) {
-            generated.mapNotNull { route -> toRow(route, bySlot, arrivedAsReplacement) }
-        }
+        generated.mapNotNull { route -> toRow(route, bySlot, arrivedAsReplacement) }
     }
 
     private fun toRow(
@@ -1089,7 +1322,7 @@ class PlanViewModel @Inject constructor(
 
     private fun fail(cause: Throwable, reason: PlanFailure) {
         Log.e(TAG, "Route generation failed ($reason)", cause)
-        status.value = PlanStatus.Failed(reason)
+        listState.update { it.copy(status = PlanStatus.Failed(reason)) }
     }
 
     // ------------------------------------------------------------------ search
@@ -1159,20 +1392,26 @@ class PlanViewModel @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         /**
          * How many destinations [replace] generates to choose one from. Small,
          * because the only thing the spares buy is a way past the destination
          * just discarded, and a route is a binary search plus a bounded scan —
          * eight of them do not cost a frame.
          */
-        const val REPLACEMENT_CANDIDATES = 8
+        private const val REPLACEMENT_CANDIDATES = 8
 
         /** Matches Plan B+'s other scroll-driven signals — long enough to skip a fling, short enough to feel live. */
-        const val VISIBLE_ICAO_DEBOUNCE_MILLIS = 300L
+        private const val VISIBLE_ICAO_DEBOUNCE_MILLIS = 300L
+
+        /**
+         * Matches `SkeletonDelayMillis`: an append that finishes faster than this
+         * never toggles the bottom spinner in and out of the list mid-fling.
+         */
+        const val APPEND_INDICATOR_DELAY_MILLIS = 150L
 
         /** NOAA's documented ceiling per request; also what docs/PLAN.md's "chunk by 50" specifies. */
-        const val WEATHER_BATCH_SIZE = 50
+        private const val WEATHER_BATCH_SIZE = 50
 
         /**
          * How long after a failed chunk the visible stations are asked about again.
@@ -1180,8 +1419,17 @@ class PlanViewModel @Inject constructor(
          * provider that is refusing; short enough that a list the user is still
          * reading resolves while they are reading it.
          */
-        const val WEATHER_RETRY_DELAY_MILLIS = 30_000L
+        private const val WEATHER_RETRY_DELAY_MILLIS = 30_000L
 
-        const val NANOS_PER_MILLI = 1_000_000L
+        /** Upcoming cards prefetched ahead of the viewport during a downward fling. */
+        private const val SCENE_PREFETCH_AHEAD = 20
+
+        /** Recently passed cards kept warm for an upward flick. */
+        private const val SCENE_PREFETCH_BEHIND = 6
+
+        /** Parallel scene builders on `defaultDispatcher` — fast enough to beat a 120 Hz fling without starving RenderThread. */
+        private const val SCENE_PREFETCH_CONCURRENCY = 2
+
+        private const val NANOS_PER_MILLI = 1_000_000L
     }
 }

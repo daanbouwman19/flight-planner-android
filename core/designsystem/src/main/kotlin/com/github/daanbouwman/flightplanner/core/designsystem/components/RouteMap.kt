@@ -102,6 +102,8 @@ fun RouteMap(
     modifier: Modifier = Modifier,
     topInset: Dp = 0.dp,
     aircraft: AircraftShape? = null,
+    sceneCache: RouteMapCache? = null,
+    sceneKey: Long = 0L,
     landColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = WorldMapLandAlpha),
     coastColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = WorldMapCoastAlpha),
     routeColor: Color = MaterialTheme.colorScheme.primary,
@@ -118,19 +120,36 @@ fun RouteMap(
             .clearAndSetSemantics { }
             .drawWithCache {
                 // The geometry — frame, paths, markers, widths — is one object,
-                // built here and drawn below; `routeMapScene` and `drawRouteMap`
+                // built here (or taken from `sceneCache` when prefetched off the
+                // UI thread) and drawn below; `routeMapScene` and `drawRouteMap`
                 // are what the home-screen widget and the watch face share with
                 // this card, so the three cannot drift. See RouteMapScene.kt in
                 // `:core:mapscene`.
-                val scene = routeMapScene(
-                    arc = arc,
-                    outline = outline,
-                    width = size.width,
-                    height = size.height,
-                    density = this,
-                    topInsetPx = topInset.toPx(),
-                    aircraft = aircraft,
-                ) ?: return@drawWithCache onDrawBehind { }
+                val topInsetPx = topInset.toPx()
+                val scene = if (sceneCache != null) {
+                    sceneCache.getOrBuild(
+                        key = sceneKey,
+                        arc = arc,
+                        outline = outline,
+                        aircraft = aircraft,
+                        canvas = RouteMapCanvas(
+                            width = size.width,
+                            height = size.height,
+                            density = density,
+                            topInsetPx = topInsetPx,
+                        ),
+                    )
+                } else {
+                    routeMapScene(
+                        arc = arc,
+                        outline = outline,
+                        width = size.width,
+                        height = size.height,
+                        density = this,
+                        topInsetPx = topInsetPx,
+                        aircraft = aircraft,
+                    )
+                } ?: return@drawWithCache onDrawBehind { }
 
                 onDrawBehind {
                     // **The map crops itself.** Everything in the scene is
