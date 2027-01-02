@@ -267,3 +267,27 @@ class UnitConversionRoundTripTest {
         displayLengthToTakeoffMeters(1, UnitSystem.AVIATION) shouldBeGreaterThan 0
     }
 }
+
+class AsFigureTest {
+
+    @Test
+    fun `asFigure matches fixed-locale thousands grouping across boundary integers`() {
+        val samples = listOf(
+            0,
+            1,
+            -1,
+            999,
+            -999,
+            1_000,
+            -1_000,
+            12_467,
+            -12_467,
+            1_000_000,
+            Int.MAX_VALUE,
+            Int.MIN_VALUE,
+        )
+        for (value in samples) {
+            value.asFigure() shouldBe String.format(java.util.Locale.ROOT, "%,d", value)
+        }
+    }
+}

@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -262,8 +263,11 @@ private class FakeAirportRepository(private val world: Fixture) : AirportReposit
         return ids.mapNotNull(byId::get)
     }
 
+    var displayQueryDelayMillis: Long = 0L
+
     override suspend fun airportsByIdMap(ids: List<Int>): Map<Int, Airport> {
         displayQueries++
+        if (displayQueryDelayMillis > 0L) kotlinx.coroutines.delay(displayQueryDelayMillis)
         return world.airports.filter { it.id in ids }.associateBy { it.id }
     }
 
@@ -1228,5 +1232,81 @@ class PlanViewModelTest {
         state.mode shouldBe PlanMode.SelectedAircraft
         state.routes.isNotEmpty() shouldBe true
         state.routes.all { it.departure.icao == "EGLL" && it.aircraft.id == 1 } shouldBe true
+    }
+
+    @Test
+    fun `a fast append updates routes atomically without flipping status to Appending`() = planTest { model ->
+        val before = model.uiState.value.routes.size
+        val observed = mutableListOf<PlanUiState>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            model.uiState.collect { observed += it }
+        }
+        observed.clear()
+
+        model.loadMore()
+        advanceUntilIdle()
+        collector.cancel()
+
+        observed shouldHaveSize 1
+        observed.single().status shouldBe PlanStatus.Ready
+        observed.single().routes shouldHaveSize before * 2
+    }
+
+    @Test
+    fun `a slow append exposes Appending past the delay and settles to Ready atomically with the new rows`() {
+        val airports = FakeAirportRepository(fixture)
+        planTest(airports = airports) { model ->
+            val before = model.uiState.value.routes.size
+            airports.displayQueryDelayMillis = PlanViewModel.APPEND_INDICATOR_DELAY_MILLIS * 2
+
+            val observed = mutableListOf<PlanUiState>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                model.uiState.collect { observed += it }
+            }
+            observed.clear()
+
+            model.loadMore()
+            advanceTimeBy(PlanViewModel.APPEND_INDICATOR_DELAY_MILLIS + 10L)
+            runCurrent()
+
+            model.uiState.value.status shouldBe PlanStatus.Appending
+            model.uiState.value.routes shouldHaveSize before
+
+            advanceUntilIdle()
+            collector.cancel()
+
+            // Exactly two emissions: Appending while waiting, then Ready + grown rows atomically.
+            observed shouldHaveSize 2
+            observed[0].status shouldBe PlanStatus.Appending
+            observed[0].routes shouldHaveSize before
+            observed[1].status shouldBe PlanStatus.Ready
+            observed[1].routes shouldHaveSize before * 2
+        }
+    }
+
+    @Test
+    fun `onVisibleRangeChanged fetches debounced weather for the visible route window`() {
+        val weather = FakeWeatherRepository()
+        planTest(weatherRepository = weather) { model ->
+            val routes = model.uiState.value.routes
+            val expectedIcaos = setOf(
+                routes[0].departure.icao,
+                routes[0].destination.icao,
+                routes[1].departure.icao,
+                routes[1].destination.icao,
+            )
+
+            model.onVisibleRangeChanged(firstRouteIndex = 0, lastRouteIndex = 1)
+            advanceTimeBy(VISIBLE_DEBOUNCE_MILLIS - 1L)
+            runCurrent()
+            weather.requests shouldHaveSize 0
+
+            advanceTimeBy(2L)
+            advanceUntilIdle()
+
+            weather.requests shouldHaveSize 1
+            weather.requests.single().toSet() shouldBe expectedIcaos
+            expectedIcaos.all { it in model.uiState.value.weatherByStation } shouldBe true
+        }
     }
 }

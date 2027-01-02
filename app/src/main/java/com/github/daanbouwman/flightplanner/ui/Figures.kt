@@ -29,7 +29,26 @@ import kotlin.math.roundToInt
  * they are being *read aloud* rather than shown, and speech follows the language
  * it is spoken in.
  */
-fun Int.asFigure(): String = String.format(Locale.ROOT, "%,d", this)
+fun Int.asFigure(): String {
+    val negative = this < 0
+    val digits = if (this == Int.MIN_VALUE) "2147483648" else (if (negative) -this else this).toString()
+    val len = digits.length
+    if (len <= 3) return if (negative) "-$digits" else digits
+    val commas = (len - 1) / 3
+    val out = CharArray(len + commas + if (negative) 1 else 0)
+    var write = out.lastIndex
+    var group = 0
+    for (i in len - 1 downTo 0) {
+        if (group == 3) {
+            out[write--] = ','
+            group = 0
+        }
+        out[write--] = digits[i]
+        group++
+    }
+    if (negative) out[0] = '-'
+    return String(out)
+}
 
 /**
  * A heading, the way a chart writes one: three digits and a degree sign, `093°`.

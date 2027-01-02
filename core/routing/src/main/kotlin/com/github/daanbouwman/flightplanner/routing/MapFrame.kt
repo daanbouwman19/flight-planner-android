@@ -83,23 +83,20 @@ class MapFrame(
      * **This is the expensive call**, and where it runs differs by surface. All
      * three reach it through `:core:mapscene`'s `routeMapScene`.
      *
-     *  - **The phone's `RouteMap`** calls it from `drawWithCache`, on the UI
-     *    thread — once per card per size, not per frame, but on the thread that
-     *    has to produce the next frame. It was designed to run beside
-     *    `RouteArc.sampleGeographic` on a background dispatcher, and on the phone
-     *    it cannot yet, because the window it projects through depends on a
-     *    canvas aspect ratio nobody knows until the card is measured. Moving it
-     *    off the main thread there needs that plan, not a comment.
+     *  - **The phone's `RouteMap`** draws through `RouteMapCache` on the Plan
+     *    list: once the first card measures its canvas, `PlanViewModel` builds
+     *    upcoming cards' scenes on `Dispatchers.Default` ahead of the scroll,
+     *    and `drawWithCache` hits the cache on the UI thread (falling back to a
+     *    synchronous build on a miss so nothing pops in late). Standalone maps
+     *    (route detail, previews) still build directly in `drawWithCache`.
      *  - **The home-screen widget** calls it while composing its Glance session,
      *    which Glance runs on the main dispatcher too (`SessionWorker`'s default),
      *    though with no Activity frame waiting on it.
-     *  - **The watch** does move it off: a page fills the face, so the canvas is
-     *    known from the first layout, before any page is drawn, and
+     *  - **The watch** moves it off the same way: a page fills the face, so the
+     *    canvas is known from the first layout, before any page is drawn, and
      *    `WatchSceneCache` builds the pages around the settled one on
      *    `Dispatchers.Default`. Its draw runs this on the UI thread only when a
      *    flick outruns that prefetch.
-     *
-     * Until the phone has its plan, this KDoc says where it actually runs.
      *
      * Three things it does that a naive loop would not:
      *

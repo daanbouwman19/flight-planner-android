@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -65,6 +66,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -86,6 +89,7 @@ import com.github.daanbouwman.flightplanner.core.designsystem.components.LightDa
 import com.github.daanbouwman.flightplanner.core.designsystem.components.ModeOption
 import com.github.daanbouwman.flightplanner.core.designsystem.components.ModeSelector
 import com.github.daanbouwman.flightplanner.core.designsystem.components.MorphingLoadingIndicator
+import com.github.daanbouwman.flightplanner.core.designsystem.components.RouteMapCache
 import com.github.daanbouwman.flightplanner.core.designsystem.components.SkeletonCard
 import com.github.daanbouwman.flightplanner.core.designsystem.components.SwipeActionBackground
 import com.github.daanbouwman.flightplanner.core.designsystem.components.SwipeActionSide
@@ -151,11 +155,6 @@ fun PlanScreen(
     modifier: Modifier = Modifier,
     viewModel: PlanViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    // Separate from the state: it arrives once and never changes, so folding it in
-    // would put a copy of the coastline on every batch, status and filter change.
-    val outline by viewModel.worldOutline.collectAsStateWithLifecycle()
-
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -203,10 +202,6 @@ fun PlanScreen(
         }
     }
 
-    InfiniteScroll(listState = listState, itemCount = state.routes.size, onLoadMore = viewModel::loadMore)
-    VisibleWeatherStations(listState = listState, routes = state.routes, onVisible = viewModel::setVisibleIcaos)
-    ScrollToTopOnNewList(listState = listState, listGeneration = state.listGeneration)
-
     // Tapping Plan in the navigation bar while already on Plan comes back here. It
     // matters more than usual on this screen: the controls are the list's first
     // item, so this is the way back to them from row sixty.
@@ -216,8 +211,18 @@ fun PlanScreen(
     // that has to travel out of the screen.
     val chromeScroll = rememberChromeScrollConnection(listState = listState)
     val contentInsets = rememberContentInsets()
-    val pullState = rememberPullToRefreshState()
-    var headerHeight by remember { mutableIntStateOf(0) }
+
+    val openPicker: (PickerTarget) -> Unit = remember(viewModel) {
+        { target ->
+            query = ""
+            when (target) {
+                PickerTarget.Departure -> viewModel.setAirportQuery("")
+                PickerTarget.Aircraft -> viewModel.setAircraftQuery("")
+                PickerTarget.Destination -> Unit
+            }
+            picker = target
+        }
+    }
 
     // A plain `Box`, not a `Scaffold`.
     //
@@ -241,6 +246,10 @@ fun PlanScreen(
     // over a thousand dp of centring margin for a pane a few hundred dp wide, and
     // rendered nothing at all — a blank column beside a working detail pane. A
     // screen that reads the window is a screen that assumes it is the window.
+    //
+    // `uiState` is collected *inside* [PlanScaffoldBody] rather than here so that
+    // appending routes or resolving weather never forces `BoxWithConstraints`
+    // (a `SubcomposeLayout`) to re-subcompose the screen mid-fling.
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -264,86 +273,24 @@ fun PlanScreen(
         } else {
             ((availableWidth - MaxContentWidth) / 2).coerceAtLeast(0.dp)
         }
+        val topInset = insets.calculateTopPadding()
         val contentPadding = PaddingValues(
             start = insets.calculateStartPadding(layoutDirection) + ScreenHorizontalGutter + slack,
             end = insets.calculateEndPadding(layoutDirection) + ScreenHorizontalGutter + slack,
-            top = insets.calculateTopPadding() + if (compactHeight) ScreenCompactTopGutter else ScreenTopGutter,
+            top = topInset + if (compactHeight) ScreenCompactTopGutter else ScreenTopGutter,
             bottom = insets.calculateBottomPadding() + ScreenBottomGutter,
         )
 
-        PullToRefreshBox(
-            // Always false, deliberately: the skeleton cards are this screen's
-            // loading signal, and they say something a spinner cannot — where the
-            // rows will land, so the layout does not jump when they arrive. Showing
-            // both would be two answers to one question. The indicator still tracks
-            // the *drag*, which is the gesture's own feedback rather than a report
-            // on the load.
-            isRefreshing = false,
-            onRefresh = viewModel::generate,
-            modifier = Modifier.fillMaxSize(),
-            state = pullState,
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = pullState,
-                    isRefreshing = false,
-                    // Below the status bar. The box is full-bleed now, so the
-                    // default `TopCenter` would emerge from behind the clock.
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(
-                            top = contentPadding.calculateTopPadding() +
-                                with(LocalDensity.current) { headerHeight.toDp() },
-                        ),
-                )
-            },
-        ) {
-            Box(modifier = Modifier.fillMaxSize().fadeUnderStatusBar(insets.calculateTopPadding())) {
-            PlanContent(
-                state = state,
-                outline = outline,
-                listState = listState,
-                contentPadding = contentPadding,
-                header = {
-                    PlanHeader(
-                        // The refresh indicator is positioned against the window
-                        // while the title and controls are the list's own first
-                        // item, so without this the spinner lands on the mode
-                        // chips. Pull-to-refresh only fires at the top of the
-                        // list, where the header is fully visible, so its
-                        // measured height is exactly the offset the indicator
-                        // needs.
-                        modifier = Modifier.onSizeChanged { headerHeight = it.height },
-                        state = state,
-                        onOpenSettings = onOpenSettings,
-                        onOpenAirports = onOpenAirports,
-                        onModeChange = viewModel::setMode,
-                        onPickDeparture = {
-                            query = ""
-                            viewModel.setAirportQuery("")
-                            picker = PickerTarget.Departure
-                        },
-                        onPickAircraft = {
-                            query = ""
-                            viewModel.setAircraftQuery("")
-                            picker = PickerTarget.Aircraft
-                        },
-                    )
-                },
-                onOpenRoute = onOpenRoute,
-                onMarkFlown = viewModel::markFlown,
-                onReplace = viewModel::replace,
-                hasEntered = viewModel::hasEntered,
-                markEntered = viewModel::markEntered,
-                listAgeMillis = viewModel::listAgeMillis,
-                onGenerate = viewModel::generate,
-                onPickAircraft = {
-                    query = ""
-                    viewModel.setAircraftQuery("")
-                    picker = PickerTarget.Aircraft
-                },
-            )
-            }
-        }
+        PlanScaffoldBody(
+            viewModel = viewModel,
+            listState = listState,
+            contentPadding = contentPadding,
+            statusBarFadeHeight = topInset,
+            onOpenRoute = onOpenRoute,
+            onOpenSettings = onOpenSettings,
+            onOpenAirports = onOpenAirports,
+            onOpenPicker = openPicker,
+        )
 
         SnackbarHost(
             hostState = snackbarHostState,
@@ -363,6 +310,7 @@ fun PlanScreen(
         // fifty-row display query plus a full fleet read the moment Plan composed —
         // on the launch destination, competing with the first batch, for a sheet
         // most launches never open.
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
         val airports by viewModel.airportResults.collectAsStateWithLifecycle()
         val aircraft by viewModel.aircraftResults.collectAsStateWithLifecycle()
         val searchScope by viewModel.searchScope.collectAsStateWithLifecycle()
@@ -409,6 +357,98 @@ fun PlanScreen(
             onRetrySearch = viewModel::retryNameSearch,
             onDismiss = { picker = null },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlanScaffoldBody(
+    viewModel: PlanViewModel,
+    listState: LazyListState,
+    contentPadding: PaddingValues,
+    statusBarFadeHeight: Dp,
+    onOpenRoute: (RouteRow) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAirports: () -> Unit,
+    onOpenPicker: (PickerTarget) -> Unit,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // Separate from the state: it arrives once and never changes, so folding it in
+    // would put a copy of the coastline on every batch, status and filter change.
+    val outline by viewModel.worldOutline.collectAsStateWithLifecycle()
+
+    PlanScrollObserver(
+        listState = listState,
+        routeCount = state.routes.size,
+        onLoadMore = viewModel::loadMore,
+        onVisibleRangeChanged = viewModel::onVisibleRangeChanged,
+    )
+    ScrollToTopOnNewList(listState = listState, listGeneration = state.listGeneration)
+
+    val pullState = rememberPullToRefreshState()
+    var headerHeight by remember { mutableIntStateOf(0) }
+
+    PullToRefreshBox(
+        // Always false, deliberately: the skeleton cards are this screen's
+        // loading signal, and they say something a spinner cannot — where the
+        // rows will land, so the layout does not jump when they arrive. Showing
+        // both would be two answers to one question. The indicator still tracks
+        // the *drag*, which is the gesture's own feedback rather than a report
+        // on the load.
+        isRefreshing = false,
+        onRefresh = viewModel::generate,
+        modifier = Modifier.fillMaxSize(),
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = false,
+                // Below the status bar. The box is full-bleed now, so the
+                // default `TopCenter` would emerge from behind the clock.
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = contentPadding.calculateTopPadding() +
+                            with(LocalDensity.current) { headerHeight.toDp() },
+                    ),
+            )
+        },
+    ) {
+        Box(modifier = Modifier.fillMaxSize().fadeUnderStatusBar(statusBarFadeHeight)) {
+            PlanContent(
+                state = state,
+                outline = outline,
+                listState = listState,
+                contentPadding = contentPadding,
+                header = {
+                    PlanHeader(
+                        // The refresh indicator is positioned against the window
+                        // while the title and controls are the list's own first
+                        // item, so without this the spinner lands on the mode
+                        // chips. Pull-to-refresh only fires at the top of the
+                        // list, where the header is fully visible, so its
+                        // measured height is exactly the offset the indicator
+                        // needs.
+                        modifier = Modifier.onSizeChanged { headerHeight = it.height },
+                        state = state,
+                        onOpenSettings = onOpenSettings,
+                        onOpenAirports = onOpenAirports,
+                        onModeChange = viewModel::setMode,
+                        onPickDeparture = { onOpenPicker(PickerTarget.Departure) },
+                        onPickAircraft = { onOpenPicker(PickerTarget.Aircraft) },
+                    )
+                },
+                onOpenRoute = onOpenRoute,
+                onMarkFlown = viewModel::markFlown,
+                onReplace = viewModel::replace,
+                hasEntered = viewModel::hasEntered,
+                markEntered = viewModel::markEntered,
+                listAgeMillis = viewModel::listAgeMillis,
+                onGenerate = viewModel::generate,
+                onPickAircraft = { onOpenPicker(PickerTarget.Aircraft) },
+                sceneCache = viewModel.sceneCache,
+            )
+        }
     }
 }
 
@@ -599,6 +639,7 @@ private fun PlanContent(
     listAgeMillis: () -> Long,
     onGenerate: () -> Unit,
     onPickAircraft: () -> Unit,
+    sceneCache: RouteMapCache? = null,
 ) {
     when {
         state.awaitingAircraftChoice -> HeadedState(header, contentPadding) {
@@ -658,6 +699,7 @@ private fun PlanContent(
             hasEntered = hasEntered,
             markEntered = markEntered,
             listAgeMillis = listAgeMillis,
+            sceneCache = sceneCache,
         )
     }
 }
@@ -736,7 +778,12 @@ private fun RouteList(
     hasEntered: (Long) -> Boolean,
     markEntered: (Long) -> Unit,
     listAgeMillis: () -> Long,
+    sceneCache: RouteMapCache? = null,
 ) {
+    // Hoisted out of `itemsIndexed` so every visible card does not re-read the
+    // motion scheme on every composition.
+    val placementSpec = FlightMotion.spatial<IntOffset>()
+
     // Which rows have already played their entrance is the ViewModel's to
     // remember — along with when the list was first shown — and the callbacks are
     // how the rows ask.
@@ -780,6 +827,7 @@ private fun RouteList(
                 onOpen = { onOpenRoute(row) },
                 onMarkFlown = { onMarkFlown(row) },
                 onReplace = { onReplace(row) },
+                sceneCache = sceneCache,
                 // Placement animation belongs on the item root: it is what moves
                 // the neighbours up when a swiped row is removed, and what lets
                 // the replacement expand into the gap.
@@ -793,7 +841,7 @@ private fun RouteList(
                     .animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
-                        placementSpec = FlightMotion.spatial(),
+                        placementSpec = placementSpec,
                     )
                     .rowEntrance(
                         index = index,
@@ -912,7 +960,13 @@ private fun Modifier.rowEntrance(
     val skipsEntrance = remember(rowId) {
         alreadyEntered || reduceMotion || !animates || delayMillis < 0L
     }
-    LaunchedEffect(rowId) { markEntered(rowId) }
+    // Only rows that can still animate — or start the list's entrance clock —
+    // need to record themselves in `enteredRows`. Past the stagger cap, a row
+    // skips entrance unconditionally, so launching a coroutine and growing the
+    // set on every scrolled card is pure per-item overhead.
+    if (!alreadyEntered && animates) {
+        LaunchedEffect(rowId) { markEntered(rowId) }
+    }
 
     // **A row with nothing to animate gets no layer.** `graphicsLayer` is a
     // separate render node per item, and this used to hand one to every row
@@ -1014,11 +1068,15 @@ private fun SwipeableRoute(
     onMarkFlown: () -> Unit,
     onReplace: () -> Unit,
     modifier: Modifier = Modifier,
+    sceneCache: RouteMapCache? = null,
 ) {
     val haptics = LocalHapticFeedback.current
 
-    // The card's own width, so a drag can be reported as a fraction of it.
-    var widthPx by remember { mutableIntStateOf(0) }
+    // The card's own width, kept in a plain non-snapshot holder rather than
+    // `mutableIntStateOf`: width is only read while a swipe background is
+    // actively drawn, so recording layout width must not force a second
+    // recomposition of every card scrolling into view during a fling.
+    val widthPx = remember { intArrayOf(0) }
 
     // The stock component, on its current API.
     //
@@ -1031,47 +1089,22 @@ private fun SwipeableRoute(
         positionalThreshold = { distance -> distance * CommitFraction },
     )
 
-    fun dragFraction(): Float {
-        if (widthPx <= 0) return 0f
-        // requireOffset throws until the anchors have been laid out.
-        val offset = runCatching { dismissState.requireOffset() }.getOrDefault(0f)
-        return (abs(offset) / widthPx).coerceIn(0f, 1f)
-    }
-
-    // Normalised so that 1.0 is exactly the point at which releasing would
-    // commit. That is what lets the colour tell the truth about the gesture
-    // rather than fading in against some unrelated scale — at half strength the
-    // action is genuinely half way to happening.
-    val commitProgress = (dragFraction() / CommitFraction).coerceIn(0f, 1f)
-    val committed = commitProgress >= 1f
-
-    LaunchedEffect(dismissState) {
-        // A row that comes back after an undo comes back *already dismissed*.
-        //
-        // `rememberSwipeToDismissBoxState` is saveable and the list keys items by
-        // route id, so re-inserting a row restores the state it had when it left:
-        // `StartToEnd`, which draws the card shoved off to one side. Putting it
-        // back at rest is all that is needed — the action itself is driven by
-        // `onDismiss` below, which is an event rather than a state, so a restored
-        // value cannot be mistaken for a fresh gesture.
-        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+    // A row that comes back after an undo comes back *already dismissed*.
+    //
+    // `rememberSwipeToDismissBoxState` is saveable and the list keys items by
+    // route id, so re-inserting a row restores the state it had when it left:
+    // `StartToEnd`, which draws the card shoved off to one side. Guarding the
+    // effect behind `currentValue != Settled` avoids launching a coroutine for
+    // every ordinary card scrolling past.
+    if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+        LaunchedEffect(dismissState) {
             runCatching { dismissState.reset() }
         }
     }
 
-    // The threshold crossing is the moment the gesture becomes committal, and it
-    // is the only point at which a haptic is warranted — the rest of a swipe is
-    // browsing.
-    LaunchedEffect(dismissState) {
-        snapshotFlow { dismissState.targetValue }
-            .distinctUntilChanged()
-            .filter { it != SwipeToDismissBoxValue.Settled }
-            .collect { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
-    }
-
     SwipeToDismissBox(
         state = dismissState,
-        modifier = modifier.onSizeChanged { widthPx = it.width },
+        modifier = modifier.onSizeChanged { widthPx[0] = it.width },
         // The component's own completion callback, rather than an observer over
         // its state. It fires once, when a dismiss actually happens, which is
         // both what this needs and the reason the restored-state problem above
@@ -1089,34 +1122,66 @@ private fun SwipeableRoute(
             // the threshold is crossed — that discontinuity is what made the
             // action appear fully formed out of nowhere half way through a drag.
             //
+            // Both drag progress and the threshold-crossing haptic live inside
+            // this branch so resting cards scrolling past pay zero offset reads,
+            // zero coroutines, and zero `snapshotFlow`s.
+            //
             // The colours are the *solid* roles, not the containers. A pale
             // container behind a `surfaceContainer` card is two neighbouring
             // greys, and the reveal was invisible until it was almost complete;
             // `tertiary` and `secondary` read instantly against the card at any
             // strength, which is what a background that means "this is about to
             // happen" has to do.
-            when (dismissState.dismissDirection) {
-                SwipeToDismissBoxValue.StartToEnd -> SwipeActionBackground(
-                    side = SwipeActionSide.Start,
-                    icon = painterResource(R.drawable.ic_plan_flown),
-                    label = stringResource(R.string.plan_swipe_mark_flown),
-                    containerColor = MaterialTheme.colorScheme.tertiary,
-                    contentColor = MaterialTheme.colorScheme.onTertiary,
-                    progress = commitProgress,
-                    committed = committed,
-                )
+            val direction = dismissState.dismissDirection
+            if (direction != SwipeToDismissBoxValue.Settled) {
+                // The threshold crossing is the moment the gesture becomes committal,
+                // and it is the only point at which a haptic is warranted — the rest
+                // of a swipe is browsing.
+                LaunchedEffect(dismissState) {
+                    snapshotFlow { dismissState.targetValue }
+                        .distinctUntilChanged()
+                        .filter { it != SwipeToDismissBoxValue.Settled }
+                        .collect { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                }
 
-                SwipeToDismissBoxValue.EndToStart -> SwipeActionBackground(
-                    side = SwipeActionSide.End,
-                    icon = painterResource(R.drawable.ic_plan_replace),
-                    label = stringResource(R.string.plan_swipe_replace),
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                    progress = commitProgress,
-                    committed = committed,
-                )
+                val width = widthPx[0]
+                val dragFraction = if (width <= 0) {
+                    0f
+                } else {
+                    // requireOffset throws until the anchors have been laid out.
+                    val offset = runCatching { dismissState.requireOffset() }.getOrDefault(0f)
+                    (abs(offset) / width).coerceIn(0f, 1f)
+                }
+                // Normalised so that 1.0 is exactly the point at which releasing
+                // would commit. That is what lets the colour tell the truth about
+                // the gesture rather than fading in against some unrelated scale —
+                // at half strength the action is genuinely half way to happening.
+                val commitProgress = (dragFraction / CommitFraction).coerceIn(0f, 1f)
+                val committed = commitProgress >= 1f
 
-                SwipeToDismissBoxValue.Settled -> Unit
+                when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd -> SwipeActionBackground(
+                        side = SwipeActionSide.Start,
+                        icon = painterResource(R.drawable.ic_plan_flown),
+                        label = stringResource(R.string.plan_swipe_mark_flown),
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                        progress = commitProgress,
+                        committed = committed,
+                    )
+
+                    SwipeToDismissBoxValue.EndToStart -> SwipeActionBackground(
+                        side = SwipeActionSide.End,
+                        icon = painterResource(R.drawable.ic_plan_replace),
+                        label = stringResource(R.string.plan_swipe_replace),
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                        progress = commitProgress,
+                        committed = committed,
+                    )
+
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
             }
         },
     ) {
@@ -1128,73 +1193,66 @@ private fun SwipeableRoute(
             onReplace = onReplace,
             departureMetar = departureMetar,
             destinationMetar = destinationMetar,
+            sceneCache = sceneCache,
         )
     }
 }
 
-/**
- * Requests another batch as the end of the list comes into view.
- *
- * Driven by `snapshotFlow` over the last visible index rather than by an effect
- * inside the item composable. An effect per item fires once per *composition* of
- * that item, so scrolling back and forth over the tail requests a batch every
- * time — the list grows without bound while the user is merely looking at it.
- * One observer outside the list asks once per genuine arrival at the end, and
- * the ViewModel drops the request if a batch is already in flight.
- */
-@Composable
-private fun InfiniteScroll(
-    listState: LazyListState,
-    itemCount: Int,
-    onLoadMore: () -> Unit,
-) {
-    LaunchedEffect(listState, itemCount) {
-        snapshotFlow {
-            // Recomputed on every scroll *and* whenever the list grows, which is
-            // what makes this self-correcting. A single edge-triggered effect —
-            // fire once when the end comes into view — cannot recover from a
-            // request the ViewModel drops because a batch is already running, so
-            // a fast fling asks once, is refused, and then waits at the bottom of
-            // the list for a scroll that never comes. Asking repeatedly is free:
-            // `loadMore` ignores anything that arrives while a batch is in flight.
-            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            last >= 0 && itemCount > 0 && last >= itemCount - LoadMoreThreshold
-        }
-            .distinctUntilChanged()
-            .filter { it }
-            .collect { onLoadMore() }
-    }
-}
+private data class VisibleItemsWindow(
+    val first: Int,
+    val last: Int,
+    val routeCount: Int,
+)
 
 /**
- * Reports which airports are currently on screen, for F2's debounced batch
- * fetch.
+ * Single lightweight scroll observer driving infinite scroll, background map
+ * scene prefetching, and debounced visible-station weather fetches.
  *
- * `snapshotFlow` over the same `LazyListState` [InfiniteScroll] reads, rather
- * than a `LaunchedEffect` inside each row — an effect per item fires once per
- * *composition* of that item, so scrolling back over an already-resolved row
- * would ask for it again. One observer outside the list reports the visible
- * set as it actually changes; the ViewModel does the debouncing and the
- * de-duplication, keyed on what it has already **asked** about rather than on
- * what has already resolved — a station with no report never resolves, and
- * de-duplicating on the answers would have re-asked about it on every settle.
+ * Keyed on [listState] alone — with [routeCount] read through
+ * `rememberUpdatedState` — so appending a batch never cancels and restarts the
+ * effect. Reading only the first and last visible indices avoids per-pixel
+ * collection allocations during a 120 Hz fling; `distinctUntilChanged` drops
+ * every frame whose visible card indices did not change.
  */
 @Composable
-private fun VisibleWeatherStations(
+private fun PlanScrollObserver(
     listState: LazyListState,
-    routes: List<RouteRow>,
-    onVisible: (Set<String>) -> Unit,
+    routeCount: Int,
+    onLoadMore: () -> Unit,
+    onVisibleRangeChanged: (firstRouteIndex: Int, lastRouteIndex: Int) -> Unit,
 ) {
-    LaunchedEffect(listState, routes) {
+    val routeCountState = rememberUpdatedState(routeCount)
+    val onLoadMoreState = rememberUpdatedState(onLoadMore)
+    val onVisibleRangeState = rememberUpdatedState(onVisibleRangeChanged)
+
+    LaunchedEffect(listState) {
         snapshotFlow {
-            // The header occupies index 0, so a visible list item's index is
-            // one past its position in `routes`.
-            listState.layoutInfo.visibleItemsInfo
-                .mapNotNull { info -> routes.getOrNull(info.index - 1) }
-                .flatMapTo(mutableSetOf()) { row -> listOf(row.departure.icao, row.destination.icao) }
+            val visible = listState.layoutInfo.visibleItemsInfo
+            VisibleItemsWindow(
+                first = visible.firstOrNull()?.index ?: -1,
+                last = visible.lastOrNull()?.index ?: -1,
+                routeCount = routeCountState.value,
+            )
         }
             .distinctUntilChanged()
-            .collect(onVisible)
+            .collect { window ->
+                val count = window.routeCount
+                if (window.last < 0 || count <= 0) return@collect
+
+                // The header occupies index 0, so route indices are itemIndex - 1.
+                val firstRoute = (window.first - 1).coerceAtLeast(0)
+                val lastRoute = (window.last - 1).coerceAtMost(count - 1)
+                if (lastRoute >= firstRoute) {
+                    onVisibleRangeState.value(firstRoute, lastRoute)
+                }
+
+                // Re-evaluated whenever scrolling or whenever the list grows,
+                // which keeps loadMore self-correcting if a fast fling arrives
+                // while a batch is still in flight.
+                if (window.last >= count - LoadMoreThreshold) {
+                    onLoadMoreState.value()
+                }
+            }
     }
 }
 
