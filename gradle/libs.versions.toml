@@ -120,7 +120,7 @@ uiautomator = "2.4.1"
 kotest = "6.2.7"
 turbine = "1.2.1"
 robolectric = "4.18.1"
-roborazzi = "1.81.0"
+roborazzi = "1.85.0"
 # benchmark also versions the `androidx.baselineprofile` Gradle plugin, published
 # from the same release train, so the two move together or not at all.
 benchmark = "1.5.0"
